@@ -47,11 +47,16 @@ async function checkPainting(page){
     const groups=[...document.querySelectorAll('#properties [data-group]')].map(e=>e.dataset.group);
     const project=pro.getProject();pro.setProperty('s','count',12);pro.undo();
     const restored=pro.getProject().layers[0].nodes.find(n=>n.id==='s').props.count===project.layers[0].nodes.find(n=>n.id==='s').props.count;
-    pro.pause(wasPaused);return {results,groups,restored};
+    const masked=pro.getProject(),g=masked.layers[0];
+    g.nodes.push({id:'mask',type:'background',x:0,y:200,props:{fill:'flat',c1:'#000000'}});
+    g.edges.push({from:'mask',out:'image',to:'s',input:'mask'});pro.importProject(masked);
+    const hidden=pro.pixels();pro.setProperty('s','maskInvert',true);const visible=pro.pixels();
+    pro.pause(wasPaused);return {results,groups,restored,hidden,visible};
   });
   assert.ok(result.results.every(r=>r.red>1000&&!r.errors.length),'Every painting composition renders the connected Palette through Twist: '+JSON.stringify(result.results));
   assert.ok(['Composition','Form','Repetition','Fill','Motion','Sound'].every(g=>result.groups.includes(g)),'Painting controls are grouped');
   assert.ok(result.restored,'Undo restores painting parameters');
+  assert.ok(result.hidden<.01&&result.visible>1,'Painting masks and inverse masks preserve deferred shapes');
   const video=await page.evaluate(()=>pro.exportVideo({tone:.5,length:.5,fps:30}));
   assert.ok(video.bytes>1000&&video.frames===15,'Painting renders frame-stepped video with sound');
   assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);
