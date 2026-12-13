@@ -29,6 +29,35 @@ const server = http.createServer((req,res) => {
 });
 const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
 
+async function checkPainting(page){
+  const result=await page.evaluate(()=>{
+    const wasPaused=pro.stats().paused;pro.pause(true);
+    const results=[];
+    for(const mode of ['arranged','nested','ribbons']){
+      pro.importProject({format:'audiograph-pro',version:10,layers:[{id:'paint',name:'Paint',visible:true,opacity:1,blend:'source-over',
+        nodes:[{id:'s',type:'shapePainting',x:0,y:0,props:{mode}},{id:'p',type:'palette',x:200,y:0,props:{mode:'solid',solid:'#ee5533'}},
+          {id:'d',type:'twist',x:400,y:0,props:{amount:30}},{id:'o',type:'output',x:600,y:0,props:{}}],
+        edges:[{from:'s',out:'shape',to:'p',input:'shape'},{from:'p',out:'shape',to:'d',input:'shape'},{from:'d',out:'shape',to:'o',input:'image'}]}]});
+      pro.draw();
+      const c=document.getElementById('preview'),data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      let red=0;for(let i=0;i<data.length;i+=4)if(data[i]>180&&data[i+1]<120&&data[i+2]<100)red++;
+      results.push({mode,red,errors:pro.stats().errors});
+    }
+    pro.select('s');
+    const groups=[...document.querySelectorAll('#properties [data-group]')].map(e=>e.dataset.group);
+    const project=pro.getProject();pro.setProperty('s','count',12);pro.undo();
+    const restored=pro.getProject().layers[0].nodes.find(n=>n.id==='s').props.count===project.layers[0].nodes.find(n=>n.id==='s').props.count;
+    pro.pause(wasPaused);return {results,groups,restored};
+  });
+  assert.ok(result.results.every(r=>r.red>1000&&!r.errors.length),'Every painting composition renders the connected Palette through Twist: '+JSON.stringify(result.results));
+  assert.ok(['Composition','Form','Repetition','Fill','Motion','Sound'].every(g=>result.groups.includes(g)),'Painting controls are grouped');
+  assert.ok(result.restored,'Undo restores painting parameters');
+  const video=await page.evaluate(()=>pro.exportVideo({tone:.5,length:.5,fps:30}));
+  assert.ok(video.bytes>1000&&video.frames===15,'Painting renders frame-stepped video with sound');
+  assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);
+  console.log('Shape Painting Pro tests passed');
+}
+
 (async()=>{
   let browser;
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -52,6 +81,7 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     const reveal=async loc=>{await loc.evaluate(b=>{const p=b.closest('.panel');if(p?.classList.contains('collapsed'))p.querySelector('.panel-head').click();});return loc;};
     await page.waitForFunction(()=>window.pro&&Object.values(pro.stats().engines).some(e=>e.status==='ready'),null,{timeout:30000});
     await page.evaluate(()=>pro.dissolve(false));
+    if(process.env.AUDIOGRAPH_PAINTING_ONLY){await checkPainting(page);assert.deepEqual(errors,[]);return;}
     const project=()=>page.evaluate(()=>pro.getProject());
     const lit=(min=.5,timeout=20000)=>page.waitForFunction(min=>pro.pixels()>min&&!pro.stats().errors.length,min,{timeout});
     const L=(nodes,edges)=>({format:'audiograph-pro',version:10,layers:[{id:'L',name:'L',visible:true,opacity:1,blend:'source-over',nodes:[{id:'a',type:'audioIn',x:0,y:0,props:{}},...nodes,{id:'out',type:'output',x:900,y:0,props:{}}],edges}]});
@@ -898,6 +928,7 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
            :L([w],[A,{from:'w',out:'shape',to:'out',input:'image'}]));await new Promise(r=>setTimeout(r,1200));let s=0;for(let i=0;i<3;i++){pro.draw();s+=pro.pixels();}return s/3;};
        return [await lum({}),await lum({compOpacity:10}),await lum({},true),await lum({compBlend:'screen'},true),pro.stats().errors.length];});
       assert.ok(c[1]<c[0]*.5&&c[3]>254&&c[3]>c[2]+1&&!c[4],'Emitter Compositing: opacity and blend apply: '+c.map(x=>x.toFixed?.(2)??x));}
+     await checkPainting(page);
      // Strange Attractor: every system lights up, keeps moving and stays finite (morph, kick and spin on).
      {const r=await page.evaluate(async()=>{const out=[];for(const system of ['lorenz','aizawa','thomas','halvorsen','dadras','rossler']){
        pro.importProject({format:'audiograph-pro',version:10,layers:[{id:'L',name:'L',visible:true,opacity:1,blend:'source-over',nodes:[{id:'a',type:'audioIn',x:0,y:0,props:{}},{id:'t',type:'attractor',x:300,y:0,props:{system,count:800,kick:100,morph:100}},{id:'out',type:'output',x:900,y:0,props:{}}],edges:[{from:'a',out:'audio',to:'t',input:'audio'},{from:'t',out:'image',to:'out',input:'image'}]}]});

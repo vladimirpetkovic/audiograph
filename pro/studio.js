@@ -21,6 +21,7 @@ import {colorAdjustInto,lutInto,parseCube,encodeLut} from './color-grade.js';
 import {shaderInto,checkShader,dropShaderState,releaseShaders,parseKnobs,knobDefault,knobValues,MELT,TUNNEL,WARP_TUNNEL,SHADER_EXAMPLES} from './shaderfx.js';
 import {cleanView,spinProps,WATER_HEIGHT,midiKnob,COMP_KEYS,MODE_GROUPS} from './graph.js';
 import * as MV from './mathviz.js';
+import {createPainting,advancePainting,renderPainting,paintingPond} from './shape-painting.js';
 import {ATTRACTORS,attractorParams,rk4,seedAttractor} from './attractors.js';
 import {Media,drawMedia,analyse,emitterAsset} from './media.js';
 import * as mapping from './mapping.js';
@@ -1154,6 +1155,22 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
   // A shape becomes an image by rendering its emitter with the accumulated overrides.
   const asImage=(v,consumer)=>{
     if(!v||v instanceof HTMLCanvasElement)return v;
+    if(v.emitter.type==='shapePainting'){
+      const key=v.emitter.id+'|'+JSON.stringify(v.mods)+'|'+v.hue+'|'+(v.amp??1)+(v.mask?'|'+v.mask.key:''),
+        cached=rendered.get(key);
+      if(cached)return cached;
+      const raw=surface(consumer+':paint'),out=surface(consumer+':r'),{painting,paintingProps:p}=v.job;
+      renderPainting(raw.ctx,WIDTH,HEIGHT,painting,p,v.mods,v.amp??1);
+      out.ctx.globalAlpha=(v.comp?.o??100)/100;
+      if(v.hue)out.ctx.filter=`hue-rotate(${v.hue}deg)`;
+      if(needsWarp(v.mods)){
+        if(!warpInto(out.ctx,raw.canvas,v.mods,time,paintingPond(painting,p,v.mods,WIDTH,HEIGHT,time)))throw Error('Shape Painting deformers need WebGL2');
+      }else out.ctx.drawImage(raw.canvas,0,0);
+      out.ctx.filter='none';out.ctx.globalAlpha=1;
+      if(v.mask)maskInto(out.canvas,v.mask);
+      if(v.comp?.b&&v.comp.b!=='source-over')blendOf.set(out.canvas,v.comp.b);
+      rendered.set(key,out.canvas);return out.canvas;
+    }
     const volume=v.job.mode==='simfluid3d';
     const shared=!!sceneCamera&&(volume||v.job.sceneObject||v.job.mode==='simcloner'||v.job.mode==='simsplat'||v.job.mode==='simparticles'&&v.mods?._sim?.pSpace==='3d');
     if(shared){sharedViewLayers.add(g.id);sharedRenderers.add(v.emitter.id);}
@@ -1337,6 +1354,16 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         if(drawMedia(m,ctx,WIDTH,HEIGHT,p,input(n,'audio'),time)){analyse(m,canvas,time);r.palette=m.palette;r.brightness=m.brightness;if(n.type!=='image')r.motion=m.motion;}
         else{r.brightness=0;r.motion=0;}
         r.image=canvas;break;}
+      case 'shapePainting':{
+        const sig=input(n,'audio')??projectSignal(),driven=byInput.has(n.id+':drive'),
+          level=driven?Math.max(0,input(n,'drive')??0):0,
+          sound=driven?{...sig,bands:{bass:level,mids:level,high:level,full:level}}:sig,
+          painting=nstate(n.id+':painting',createPainting);
+        advancePainting(painting,p,sound,paused?0:dt);
+        r.shape={emitter:n,comp:{o:p.compOpacity,b:p.compBlend},mods:{},hue:0,
+          job:{mode:'shapePainting',painting,paintingProps:p,audio:{freq:sound.freq,wave:sound.wave,drive:{bass:sound.bands.bass,beat:sound.pulse}}}};
+        break;
+      }
       case 'plainText':r.image=plainText(n.id,p,input(n,'audio')??SILENT);break;
       case 'attractor':{const c=strangeAttractor(n.id,p,input(n,'audio')??projectSignal(),dt),o=(p.compOpacity??100)/100;
         if(o<1){const x=c.getContext('2d');x.globalCompositeOperation='destination-in';x.fillStyle=`rgba(0,0,0,${o})`;x.fillRect(0,0,WIDTH,HEIGHT);x.globalCompositeOperation='source-over';}
@@ -2061,7 +2088,7 @@ function renderGraph(){
     if(canPreview(n))act('act-preview','\u25C9',n.id===previewId?'Stop previewing (V)':'Preview this node in the viewport (V)',()=>setPreview(n.id)).classList.toggle('on',n.id===previewId);
     if(n.type!=='output')act('act-bypass','\u23FB',n.bypass?'Enable this node (B)':'Bypass this node — pass its input straight through (B)',()=>toggleBypass([n.id])).classList.toggle('on',!!n.bypass);
     head.append(acts);
-    if(t.engine||t.fx||n.type==='output'){const c=el('canvas','node-thumb');c.width=160;c.height=90;box.append(c);thumbs.set(n.id,c);}
+    if(t.engine||t.fx||n.type==='shapePainting'||n.type==='output'){const c=el('canvas','node-thumb');c.width=160;c.height=90;box.append(c);thumbs.set(n.id,c);}
     const ports=el('div','ports'),{ins,outs}=visiblePorts(g,n);
     for(const [dir,list] of [['in',ins],['out',outs]])for(const [key,type] of list){
       const connected=g.edges.some(e=>dir==='in'?e.to===n.id&&e.input===key:e.from===n.id&&e.out===key);
@@ -2510,6 +2537,11 @@ function renderProperties(){
     const knobs=el('div','knob-grid');knobs.append(ui.knob({label:'Morph',min:0,max:100,step:1,value:n.props.mix,def:0,unit:'%',property:'mix',
       onInput:v=>{tm.playing=false;live(()=>{findNode(n.id).props.mix=v;});},onChange:()=>liveCommit('Morph blend')}));root.append(knobs);
     renderProps(fold(root,'Compositing'),n,COMP_KEYS,true);
+  }
+  else if(n.type==='shapePainting'){
+    const masked=g.edges.some(e=>e.to===n.id&&e.input==='mask');
+    renderProps(root,n,Object.keys(t.props).filter(k=>(masked||!MASK_KEYS.includes(k))&&
+      (n.props.fill!=='solid'||!['gradientAngle','gradientSpread'].includes(k))));
   }
   else if(t.engine)renderEmitter(root,n);
   else if(n.type==='soundEffector')renderSoundEffector(root,n);
