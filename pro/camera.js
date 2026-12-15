@@ -24,6 +24,18 @@ export function cameraPose(camera,phase=0){
   return c;
 }
 
+export function sceneProjection(camera,aspect){
+  const rad=Math.PI/180, yaw=(camera.turn+(camera.yaw||0))*rad,tilt=camera.tilt*rad;
+  const f=camera.focal/28,distance=SCENE_DISTANCE*f/Math.max(.0001,camera.zoom/100);
+  const lensY=Math.tan(.4)/f,lens=[lensY*aspect,lensY];
+  const right=[Math.cos(yaw),0,-Math.sin(yaw)],
+    up=[-Math.sin(yaw)*Math.sin(tilt),Math.cos(tilt),-Math.cos(yaw)*Math.sin(tilt)],
+    forward=[-Math.sin(yaw)*Math.cos(tilt),-Math.sin(tilt),-Math.cos(yaw)*Math.cos(tilt)];
+  const pan=[(camera.px||0)*distance*Math.tan(.4)*aspect,(camera.py||0)*distance*Math.tan(.4)];
+  const eye=forward.map((v,i)=>-distance*v-pan[0]*right[i]-pan[1]*up[i]);
+  return {eye,right,up,forward,lens,distance};
+}
+
 export function advanceCamera(phase,camera,dt,bass=0){
   if(camera.motion==='static')return 0;
   const speed=camera.speed*.69+camera.audio*clamp(bass,0,1)*.9;

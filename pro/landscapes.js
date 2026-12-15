@@ -1,3 +1,6 @@
+import {sceneProjection} from './camera.js';
+import {environmentPixels} from './environment.js';
+
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 const RAD=Math.PI/180;
 export const LANDSCAPES={ocean:0,iceField:1,grassField:2,mountains:3};
@@ -8,8 +11,8 @@ export function advanceLandscape(state,p,signal,dt,time,kind){
   const b=signal.bands,values=[b.bass,b.mids,b.high,signal.pulse||0];
   const ocean=kind===LANDSCAPES.ocean;
   if(!state.audio||time<state.time){
-    state.audio=[0,0,0,0];state.phase=0;delete state.ocean;
-    state.drive={fast:[0,0,0],floor:[0,0,0],beat:signal.beat,hit:-Infinity,pulse:0,lane:0,count:0};
+    state.audio=[0,0,0,0];state.phase=0;delete state.ocean;delete state.previousFrame;delete state.previousRenderTime;
+    state.drive={fast:[0,0,0],floor:[0,0,0],beat:signal.beat,hit:-Infinity,pulse:0,lane:0,count:0,fluxFloor:0};
   }
   if(ocean)state.ocean??={sets:[]};
   state.time=time;
@@ -33,16 +36,29 @@ export function advanceLandscape(state,p,signal,dt,time,kind){
       drive.rmsFloor=slow+(drive.rms-slow)*(1-Math.exp(-dt/.43));
       rise=Math.max(rise,Math.max(0,drive.rms-drive.rmsFloor)*.95);
     }
+    let flux=0;
+    if(signal.freq?.length>48){
+      const bins=drive.bins??=new Float32Array(24);
+      for(let i=0;i<bins.length;i++){
+        const level=signal.freq[2+i*2]/255;
+        if(drive.spectrumReady)flux+=Math.max(0,level-bins[i]);
+        bins[i]=level;
+      }
+      drive.spectrumReady=true;
+      flux/=bins.length;
+    }
+    const fluxHit=flux>Math.max(.017,drive.fluxFloor*2.7);
+    drive.fluxFloor+=(flux-drive.fluxFloor)*(1-Math.exp(-dt/.71));
     const beat=signal.beat!==drive.beat&&values[3]>.2&&Math.max(b.bass,b.mids)>.055;
     drive.beat=signal.beat;
     const cooldown=kind===LANDSCAPES.mountains?.38:ocean?.30:.23;
     const onset=!drive.above&&rise>.046;
     drive.above=rise>(drive.above?.025:.046);
-    const hit=time-drive.hit>cooldown&&(beat||onset);
+    const hit=time-drive.hit>cooldown&&(beat||onset||fluxHit);
     if(hit){
       drive.hit=time;
       drive.lane=((p.seed*.137+drive.count++*.618034)%1-.5)*32;
-      drive.pulse=clamp(.53+rise*2.6+energy*.55,.58,1.2);
+      drive.pulse=clamp(.67+rise*2.5+energy*.75+flux*2.,.67,1.25);
     }
     drive.pulse*=Math.exp(-dt/(kind===LANDSCAPES.mountains?.69:.34));
     state.phase+=dt*p.speed/100;
@@ -70,6 +86,21 @@ uniform vec4 uWeather; // haze, clouds, motion, seed
 uniform float uTime;
 uniform vec3 uEye,uRight,uUp,uForward,uSun;
 uniform vec2 uLens;
+uniform vec2 uScale; // authored terrain units to scene units, shared camera distance
+uniform sampler2D uHDR;
+uniform vec2 uEnvironment;
+uniform bool uShadows;
+
+vec3 envLight(vec3 dir,float lod){
+  float cs=cos(uEnvironment.y),sn=sin(uEnvironment.y);
+  vec3 r=normalize(vec3(cs*dir.x+sn*dir.z,dir.y,-sn*dir.x+cs*dir.z));
+  vec2 uv=vec2(atan(r.z,r.x)/6.283185+.5,acos(clamp(r.y,-1.,1.))/3.141593);
+  return vec3(1.)-exp(-textureLod(uHDR,uv,lod).rgb*uEnvironment.x);
+}
+vec4 sceneDepth(float z){
+  uint v=uint(round(clamp(z/512.+.5,0.,.99999994)*16777215.));
+  return vec4(vec3(float((v>>16u)&255u),float((v>>8u)&255u),float(v&255u))/255.,1.);
+}
 
 vec2 hash2(vec2 p){
   vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)+fract(uWeather.w*.017)*.89);
@@ -112,7 +143,7 @@ vec3 ocean(vec2 p){
     vec2 across=vec2(cos(s.w),-sin(s.w)),along=across.yx*vec2(-1.,1.);
     vec2 d=p-vec2(s.y,-26.),local=vec2(dot(d,across),dot(d,along)-s.x*12.);
     vec2 q=local*vec2(.072,.111);
-    float fade=smoothstep(0.,.14,s.x)*(1.-smoothstep(1.05,${SWELL_LIFE},s.x));
+    float fade=smoothstep(-.025,.10,s.x)*(1.-smoothstep(1.05,${SWELL_LIFE},s.x));
     float gain=exp(-dot(q,q))*fade*s.z;
     vec3 crest=swell(vec2(local.x,local.y-.014*local.x*local.x),vec2(0.,.43),0.,1.);
     vec2 alongSlope=along-.028*local.x*across;
@@ -126,15 +157,16 @@ float meadow(vec2 p){
 }
 float grassWind(vec2 p){
   float travelling=dot(p,vec2(.29,.21))-uTime*2.1;
-  float front=p.y+.32*p.x-11.+uImpact.y*26.+uImpact.z*.45;
+  float front=p.y+.32*p.x+18.-uImpact.y*25.+uImpact.z*.45;
   float gust=exp(-abs(front)*.15);
   return uWeather.z*(.13+.20*sin(travelling)+uSound.y*(.33+.39*sin(travelling*.47))
-    +uImpact.x*(.42+2.7*gust));
+    +uImpact.x*(.66+2.7*gust));
 }
+const float MOUNTAIN_RELIEF=.74;
 float mountain(vec2 p){
   float d=length(p),mass=smoothstep(14.,101.,d);
   float t=uTime*.13;
-  float front=d-39.-uImpact.y*48.;
+  float front=d-32.-uImpact.y*48.;
   float uplift=uWeather.z*(uSound.x*.16+uImpact.x*exp(-abs(front)*.020)*sin(d*.046-p.x*.019-uImpact.y*2.3));
   vec2 q=p+vec2(8.*uplift,2.1*sin(t+p.x*.012));
   q+=vec2(noise(q*.017),noise(q*.017+34.))*11.;
@@ -142,8 +174,8 @@ float mountain(vec2 p){
   float r=2.*noise(ridgeQ+vec2(5.,2.))-1.;
   float ridge=1.04-sqrt(r*r+.0016);
   float strata=fbm(q*.067+10.);
-  return 1.32*meadow(p)+mass*((4.+58.*pow(ridge,3.7))*smoothstep(.19,.62,noise(q*.009+4.))
-    +19.*pow(strata,1.26))*(1.+uplift*.47);
+  return MOUNTAIN_RELIEF*(1.32*meadow(p)+mass*((4.+58.*pow(ridge,3.7))*smoothstep(.19,.62,noise(q*.009+4.))
+    +19.*pow(strata,1.26))*(1.+uplift*.47));
 }
 float terrain(vec2 p){
   if(uKind==1){
@@ -157,7 +189,7 @@ float terrain(vec2 p){
 vec4 project(vec3 p){
   vec3 d=p-uEye;
   float z=dot(d,uForward);
-  return vec4(dot(d,uRight)/uLens.x,dot(d,uUp)/uLens.y,z*1.00036-.30,z);
+  return vec4(dot(d,uRight)/uLens.x,dot(d,uUp)/uLens.y,z*.999997-.018/uScale.x,z);
 }
 vec3 skyBase(vec3 dir){
   float y=max(0.,dir.y),warm=1.-smoothstep(.025,.58,uSun.y);
@@ -197,10 +229,11 @@ void main(){
 }`;
 const SKY_F=`#version 300 es
 ${COMMON}
-in vec2 vPos;out vec4 outColor;
+in vec2 vPos;layout(location=0)out vec4 outColor;layout(location=1)out vec4 outDepth;
 void main(){
   vec3 dir=normalize(uForward+vPos.x*uLens.x*uRight+vPos.y*uLens.y*uUp);
-  outColor=vec4(sky(dir),1.);
+  outColor=vec4(uEnvironment.x>0.?mix(sky(dir),envLight(dir,0.),.82):sky(dir),1.);
+  outDepth=sceneDepth(255.);
 }`;
 const LAND_V=`#version 300 es
 ${COMMON}
@@ -219,7 +252,7 @@ void main(){
 }`;
 const LAND_F=`#version 300 es
 ${COMMON}
-in vec3 vWorld;in vec2 vSlope;out vec4 outColor;
+in vec3 vWorld;in vec2 vSlope;layout(location=0)out vec4 outColor;layout(location=1)out vec4 outDepth;
 
 vec2 iceCracks(vec2 p){
   vec2 base=floor(p),f=fract(p),near=vec2(0),site=vec2(0);
@@ -299,7 +332,7 @@ void main(){
     vec3 reflected=reflect(-V,N);reflected.y=abs(reflected.y);
     float grazing=pow(1.-max(dot(N,V),0.),4.);
     float skyBreak=fbm(reflected.xz/(reflected.y+.22)*1.9+11.);
-    c=mix(c,skyBase(reflected)*mix(.30,.62,skyBreak),.037+.66*grazing);
+    c=mix(c,skyBase(reflected)*mix(.25,.53,skyBreak),.033+.61*grazing);
     c=mix(c,vec3(.35,.56,.69),hair*(.17+.16*spread));
     c=mix(c,vec3(.26,.51,.67),cloud*(.29+.42*spread)*(.49+.51*grain));
     c=mix(c,mix(vec3(.52,.71,.80),vec3(.88,.95,1.),spread),fracture*(.48+.50*spread));
@@ -315,20 +348,37 @@ void main(){
     c=mix(vec3(.066,.133,.038),vec3(.33,.43,.15),clamp(valley*.74+grain*.53,0.,1.));
     c*=.57+.42*diff+.14*grassWind(p);
   }else{
-    float rock=fbm(p*.29),striation=fbm(vec2(p.x*.21+p.y*.073,vWorld.y*.9+p.x*.089));
+    float elevation=vWorld.y/MOUNTAIN_RELIEF;
+    float rock=fbm(p*.29),striation=fbm(vec2(p.x*.21+p.y*.073,elevation*.9+p.x*.089));
     float ridge=fbm(vec2(p.x*.54+p.y*.19,p.y*.20));
     float nearDetail=1.-smoothstep(92.,245.,d);
     float grain=noise(p*1.52)*nearDetail;
     vec3 stone=mix(vec3(.115,.135,.172),vec3(.58,.47,.37),smoothstep(.23,.82,rock*.52+striation*.43+grain*.15));
-    float turf=smoothstep(.59,.94,N.y)*(1.-smoothstep(3.,16.,vWorld.y+ridge*5.));
+    float turf=smoothstep(.59,.94,N.y)*(1.-smoothstep(3.,16.,elevation+ridge*5.));
     stone=mix(stone,mix(vec3(.107,.151,.105),vec3(.34,.36,.195),rock*.63+ridge*.24),turf);
-    float snow=smoothstep(24.,36.,vWorld.y+rock*11.+N.y*6.)*smoothstep(.35,.78,N.y+ridge*.28);
+    float snow=smoothstep(24.,36.,elevation+rock*11.+N.y*6.)*smoothstep(.35,.78,N.y+ridge*.28);
     stone=mix(stone,mix(vec3(.56,.65,.73),vec3(.90,.93,.94),striation),snow);
     vec3 n=normalize(N+vec3((striation-.5)*.17,0.,(ridge-.5)*.24)*nearDetail);
     float shade=max(0.,dot(n,uSun)),cavity=mix(.73,1.15,smoothstep(.2,.68,ridge));
+    if(uShadows&&shade>0.){
+      vec2 ray=normalize(uSun.xz);
+      float slope=uSun.y/length(uSun.xz),shadeRay=1.;
+      for(int i=0;i<3;i++){
+        float stepSize=4.*pow(2.45,float(i));
+        float block=mountain(p+ray*stepSize)-vWorld.y-stepSize*slope;
+        shadeRay=min(shadeRay,1.-smoothstep(1.1,5.,block));
+      }
+      shade*=.26+.74*shadeRay;
+    }
     c=stone*cavity*(vec3(.48,.57,.72)+shade*vec3(.67,.55,.41));
   }
+  if(uEnvironment.x>0.){
+    vec3 diffuse=envLight(N,5.);
+    vec3 reflected=envLight(reflect(-V,N),uKind<2?1.8:4.);
+    c=c*(.69+diffuse*.72)+reflected*(uKind<2?.20:.043);
+  }
   outColor=vec4(aerial(c,delta,uKind==3?.53:1.),1.);
+  outDepth=sceneDepth(dot(delta,uForward)*uScale.x-uScale.y);
 }`;
 const GRASS_V=`#version 300 es
 ${COMMON}
@@ -366,8 +416,13 @@ void main(){
 }`;
 const GRASS_F=`#version 300 es
 ${COMMON}
-in vec3 vWorld;in vec3 vColor;out vec4 outColor;
-void main(){outColor=vec4(aerial(vColor,vWorld-uEye,1.),1.);}`;
+in vec3 vWorld;in vec3 vColor;layout(location=0)out vec4 outColor;layout(location=1)out vec4 outDepth;
+void main(){
+  vec3 delta=vWorld-uEye;
+  vec3 color=uEnvironment.x>0.?vColor*(.69+envLight(vec3(0,1,0),5.)*.72):vColor;
+  outColor=vec4(aerial(color,delta,1.),1.);
+  outDepth=sceneDepth(dot(delta,uForward)*uScale.x-uScale.y);
+}`;
 
 function program(gl,vertex,fragment){
   function compile(type,source){
@@ -380,8 +435,86 @@ function program(gl,vertex,fragment){
   const p=gl.createProgram(),vs=compile(gl.VERTEX_SHADER,vertex),fs=compile(gl.FRAGMENT_SHADER,fragment);
   gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);
   if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
-  const names=['Kind','Time','Sound','Impact','Weather','Eye','Right','Up','Forward','Sun','Lens','Cover'];
+  const names=['Kind','Time','Sound','Impact','Weather','Eye','Right','Up','Forward','Sun','Lens','Cover','Scale','HDR','Environment','Shadows',
+    'Color','Depth','Optics','PreviousEye','PreviousRight','PreviousUp','PreviousForward','PreviousLens','Delta'];
   return {p,swell:gl.getUniformLocation(p,'uSwell[0]'),u:Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(p,'u'+k)]))};
+}
+const LENS_F=`#version 300 es
+${COMMON}
+in vec2 vPos;out vec4 outColor;
+uniform sampler2D uColor,uDepth;
+uniform vec3 uOptics,uPreviousEye,uPreviousRight,uPreviousUp,uPreviousForward;
+uniform vec2 uPreviousLens;
+uniform float uDelta;
+float depthAt(vec2 at){
+  return dot(round(texture(uDepth,at).rgb*255.),vec3(65536.,256.,1.))*(512./16777215.)-256.;
+}
+void main(){
+  vec2 uv=vPos*.5+.5;
+  if(uOptics.x<0.){outColor=texture(uDepth,uv);return;}
+  vec3 color=texture(uColor,uv).rgb;
+  float z=depthAt(uv)+uScale.y;
+  if(uOptics.z>0.){
+    vec3 pos=uEye+z*(uForward+vPos.x*uLens.x*uRight+vPos.y*uLens.y*uUp);
+    vec3 d=pos-uPreviousEye;
+    float before=dot(d,uPreviousForward);
+    if(before>.01){
+      vec2 old=vec2(dot(d,uPreviousRight),dot(d,uPreviousUp))/uPreviousLens/before*.5+.5;
+      vec2 velocity=(old-uv)*uOptics.z;
+      if(z-uScale.y<254.&&uDelta>0.){
+        float lift=uKind==0?.24*cos(pos.z*.65-uTime*2.):uKind==2?.13*sin(pos.x*.7-uTime*2.):uImpact.x*.075;
+        velocity.y+=lift*uDelta*uOptics.z/max(1.,z);
+      }
+      velocity=clamp(velocity,vec2(-.065),vec2(.065));
+      for(int i=1;i<=5;i++)color+=texture(uColor,uv+velocity*float(i)*.2).rgb;
+      color/=6.;
+    }
+  }
+  if(uOptics.x>0.){
+    float radius=min(uOptics.x*1.5,uOptics.x*abs(z-uOptics.y)/max(.01,z));
+    vec2 pixel=1./vec2(textureSize(uColor,0));
+    vec3 sum=color;float weight=1.;
+    for(int i=0;i<16;i++){
+      float j=float(i),angle=j*2.399963;
+      vec2 point=uv+vec2(cos(angle),sin(angle))*sqrt((j+.5)/16.)*radius*pixel;
+      float sampleZ=depthAt(point)+uScale.y;
+      float use=1.-smoothstep(.3,2.1,max(0.,z-sampleZ));
+      sum+=texture(uColor,point).rgb*use;weight+=use;
+    }
+    color=sum/weight;
+  }
+  outColor=vec4(color,1.);
+}`;
+
+function targets(gl,w,h,old){
+  if(old){gl.deleteFramebuffer(old.fbo);gl.deleteRenderbuffer(old.z);gl.deleteTexture(old.color);gl.deleteTexture(old.depth);}
+  const fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  const texture=(attachment,filter)=>{
+    const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,w,h);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,attachment,gl.TEXTURE_2D,t,0);return t;
+  };
+  const color=texture(gl.COLOR_ATTACHMENT0,gl.LINEAR),depth=texture(gl.COLOR_ATTACHMENT1,gl.NEAREST);
+  const z=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,z);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,w,h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,z);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Could not allocate landscape depth');
+  return {w,h,fbo,color,depth,z};
+}
+
+function bindEnvironment(r,environment){
+  const {gl,hdrMipmaps}=r;
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,r.hdr);
+  if(r.hdrData===environment?.data)return;
+  const image=environment?.data?environmentPixels(environment.data):{width:1,height:1,pixels:new Uint16Array(4)};
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,image.width,image.height,0,gl.RGBA,gl.HALF_FLOAT,image.pixels);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,hdrMipmaps?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  if(hdrMipmaps)gl.generateMipmap(gl.TEXTURE_2D);
+  r.hdrData=environment?.data;
 }
 
 function mesh(gl,kind){
@@ -412,37 +545,44 @@ function mesh(gl,kind){
 
 let renderer;
 function createRenderer(){
-  const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl2',{alpha:false,antialias:true});
+  const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl2',{alpha:false,antialias:false});
   if(!gl)throw Error('Environments need WebGL2');
+  gl.disable(gl.DITHER);
+  const hdrMipmaps=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();});
   canvas.addEventListener('webglcontextrestored',()=>{if(renderer?.gl===gl)renderer=null;});
   try{
-    return {gl,canvas,sky:program(gl,SKY_V,SKY_F),land:program(gl,LAND_V,LAND_F),grass:program(gl,GRASS_V,GRASS_F),
-      mesh:mesh(gl),mountainMesh:mesh(gl,LANDSCAPES.mountains),oceanMesh:null};
+    return {gl,canvas,sky:program(gl,SKY_V,SKY_F),land:program(gl,LAND_V,LAND_F),grass:program(gl,GRASS_V,GRASS_F),lensFx:program(gl,SKY_V,LENS_F),
+      hdr:gl.createTexture(),hdrData:null,hdrMipmaps,mesh:mesh(gl),mountainMesh:mesh(gl,LANDSCAPES.mountains),oceanMesh:null};
   }catch(error){throw Error('Environment renderer: '+error.message);}
 }
-export function drawLandscape(ctx,w,h,kind,p,state,view){
-  const {gl,canvas,sky,land,grass}=renderer??=createRenderer();
+// Units and offsets map the authored terrain into the common scene coordinate system.
+const WORLD_LAYOUT=[[.37,0,-50],[.37,0,-50],[1.22,1.7,-6],[.43,16,-38]];
+export function drawLandscape(ctx,w,h,kind,p,state,camera,{depth,environment,lensEffects=true,shadows=true}={}){
+  const r=renderer??=createRenderer(),{gl,canvas,sky,land,grass,lensFx}=r;
   if(gl.isContextLost())throw Error('Environment graphics context lost');
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-  gl.viewport(0,0,w,h);gl.clear(gl.DEPTH_BUFFER_BIT);
-  const yaw=(p.heading+(view?.yaw||0))*RAD,tilt=clamp(p.pitch-(view?.pit||0),-65,45)*RAD,
-    right=[Math.cos(yaw),0,Math.sin(yaw)],
-    up=[-Math.sin(yaw)*Math.sin(tilt),Math.cos(tilt),Math.cos(yaw)*Math.sin(tilt)],
-    forward=[Math.sin(yaw)*Math.cos(tilt),Math.sin(tilt),-Math.cos(yaw)*Math.cos(tilt)],
-    sunAz=p.sunHeading*RAD,sunEl=p.sunHeight*RAD,
+  const frame=sceneProjection(camera,w/h),{right,up,forward,lens,distance}=frame;
+  const [scale,offsetY,offsetZ]=WORLD_LAYOUT[kind],eye=[frame.eye[0]/scale,(frame.eye[1]+offsetY)/scale,frame.eye[2]/scale+offsetZ];
+  const sunAz=p.sunHeading*RAD,sunEl=p.sunHeight*RAD,
     sun=[Math.sin(sunAz)*Math.cos(sunEl),Math.sin(sunEl),-Math.cos(sunAz)*Math.cos(sunEl)],
-    eye=[(view?.px||0)*7,p.height+(view?.py||0)*1.4,kind===3?14:9],
-    lens=Math.tan(p.fov*.5*RAD)/(view?.zm||1),
-    sound=state.audio.map(v=>v*p.response/100);
-  eye[1]=Math.max(1.4,eye[1]);
+    sound=state.audio.map(v=>v*p.response/100),dof=lensEffects?camera.dof:0,blur=lensEffects?camera.blur:0;
+  const offscreen=!!depth||dof>0||blur>0;
+  if(offscreen){
+    if(r.targets?.w!==w||r.targets?.h!==h)r.targets=targets(gl,w,h,r.targets);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,r.targets.fbo);
+  }else gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  bindEnvironment(r,environment);
+  gl.viewport(0,0,w,h);gl.clear(gl.DEPTH_BUFFER_BIT);
   const use=({p:shader,u})=>{
     gl.useProgram(shader);
     gl.uniform1i(u.Kind,kind);gl.uniform1f(u.Time,state.phase);gl.uniform4fv(u.Sound,sound);
     gl.uniform3f(u.Impact,(state.drive?.pulse||0)*p.response/100,Math.min(8,state.time-(state.drive?.hit??-Infinity)),state.drive?.lane||0);
     gl.uniform4f(u.Weather,p.haze/100,p.clouds/100,p.motion/100,p.seed);
     gl.uniform3fv(u.Eye,eye);gl.uniform3fv(u.Right,right);gl.uniform3fv(u.Up,up);
-    gl.uniform3fv(u.Forward,forward);gl.uniform3fv(u.Sun,sun);gl.uniform2f(u.Lens,lens*w/h,lens);
+    gl.uniform3fv(u.Forward,forward);gl.uniform3fv(u.Sun,sun);gl.uniform2fv(u.Lens,lens);
+    gl.uniform2f(u.Scale,scale,distance);gl.uniform1i(u.HDR,2);gl.uniform2f(u.Environment,environment?.intensity||0,(environment?.rotation||0)*RAD);
+    gl.uniform1i(u.Shadows,+shadows);
   };
   gl.disable(gl.DEPTH_TEST);use(sky);gl.drawArrays(gl.TRIANGLES,0,3);
   const grid=kind===LANDSCAPES.ocean?(renderer.oceanMesh??=mesh(gl,kind))
@@ -461,5 +601,23 @@ export function drawLandscape(ctx,w,h,kind,p,state,view){
       gl.uniform1i(grass.u.Cover,cover);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,7,GRASS_GRID**2);
     }
   }
-  ctx.drawImage(canvas,0,0,w,h);
+  if(offscreen){
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.disable(gl.DEPTH_TEST);use(lensFx);
+    const u=lensFx.u,old=state.previousFrame||frame;
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,r.targets.color);gl.uniform1i(u.Color,0);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,r.targets.depth);gl.uniform1i(u.Depth,1);
+    // The lens uses the same camera-relative focus plane and aperture scale as the shared 3D renderer.
+    gl.uniform3f(u.Optics,dof/100*h*.05,Math.max(.02,distance+(camera.focus-50)/25),blur/100);
+    gl.uniform3fv(u.Eye,frame.eye);
+    gl.uniform3fv(u.PreviousEye,old.eye);gl.uniform3fv(u.PreviousRight,old.right);gl.uniform3fv(u.PreviousUp,old.up);
+    gl.uniform3fv(u.PreviousForward,old.forward);gl.uniform2fv(u.PreviousLens,old.lens);
+    gl.uniform1f(u.Delta,clamp(state.time-(state.previousRenderTime??state.time),0,.1));
+    gl.drawArrays(gl.TRIANGLES,0,3);ctx.drawImage(canvas,0,0,w,h);
+    if(depth){
+      gl.uniform3f(u.Optics,-1,0,0);gl.drawArrays(gl.TRIANGLES,0,3);
+      depth.drawImage(canvas,0,0,w,h);
+    }
+  }else ctx.drawImage(canvas,0,0,w,h);
+  state.previousFrame=frame;state.previousRenderTime=state.time;
+  return distance;
 }

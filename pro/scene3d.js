@@ -505,7 +505,7 @@ function disposeMerge(id,s){
 export function pruneScenes(ids){
   for(const [id,s] of merges)if(!ids.has(id.split(':')[0]))disposeMerge(id,s);
 }
-export function composeScene(id,a,b,canvas,sortColor=true){
+export function composeScene(id,a,b,canvas,sortColor=true,onReady){
   const sa=sceneOf(a),sb=sceneOf(b);
   if(!sa||!sb||!sa.camera||sa.camera!==sb.camera){
     if(sa||sb){
@@ -515,7 +515,12 @@ export function composeScene(id,a,b,canvas,sortColor=true){
     }
     return false;
   }
-  const gpu=sharedGPU();  if(!gpu){if(sortColor)canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);return true;}
+  const gpu=sharedGPU();
+  if(!gpu){
+    if(onReady)sharedPromise.then(onReady);
+    setScene(canvas,{...sa,roots:[...sa.roots,...sb.roots]});
+    return false;
+  }
   const {device,pipeline}=gpu,w=canvas.width,h=canvas.height;
   let s=merges.get(id);
   if(s&&(s.w!==w||s.h!==h)){disposeMerge(id,s);s=null;}
@@ -535,7 +540,7 @@ export function composeScene(id,a,b,canvas,sortColor=true){
   device.queue.submit([encoder.finish()]);
   if(sortColor){const ctx=canvas.getContext('2d');ctx.clearRect(0,0,w,h);ctx.drawImage(s.canvases[0],0,0);}
   setScene(canvas,{camera:sa.camera,distance:sa.distance??sb.distance,depth:s.canvases[1],opaque:s.canvases[2],roots:[...sa.roots,...sb.roots],
-    refresh:()=>{sa.refresh?.();sb.refresh?.();composeScene(id,a,b,canvas,sortColor);}});return true;
+    refresh:()=>{sa.refresh?.();sb.refresh?.();composeScene(id,a,b,canvas,sortColor,onReady);}});return true;
 }
 export function occludeScene(images,nonOpaque=new Set()){
   const roots=[...new Set(images.flatMap(image=>sceneOf(image)?.roots||[]))];

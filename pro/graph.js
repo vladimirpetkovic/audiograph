@@ -187,7 +187,7 @@ export function paletteAuto(props,id,clock){
     const a=(h%1000)/1000*6.283,b=((h>>>10)%1000)/1000*6.283;return {...s,c:rotateHue(s.c,150*Math.sin(a+clock*.045)+90*Math.sin(b+clock*.071))};})};
 }
 
-const LANDSCAPE=(label,description,{seed,height,pitch,sunHeading,sunHeight,haze,clouds})=>({
+const LANDSCAPE=(label,description,{seed,sunHeading,sunHeight,haze,clouds})=>({
   category:'3d',group:'Environments',label,description,inputs:{audio:'audio',mask:'visual'},outputs:{image:'image'},props:{
     response:G('Sound',n('Response',100,0,175,1,{unit:'%'})),
     smooth:G('Sound',n('Smooth',label==='Ice Field'?25:65,0,100,1,{unit:'%'})),
@@ -195,8 +195,6 @@ const LANDSCAPE=(label,description,{seed,height,pitch,sunHeading,sunHeight,haze,
     haze:G('Atmosphere',n('Haze',haze,0,100,1,{unit:'%'})),clouds:G('Atmosphere',n('Clouds',clouds,0,100,1,{unit:'%'})),
     sunHeading:G('Atmosphere',n('Sun direction',sunHeading,-180,180,1,{unit:'°'})),
     sunHeight:G('Atmosphere',n('Sun height',sunHeight,2,85,1,{unit:'°'})),
-    heading:G('View',n('Heading',0,-180,180,1,{unit:'°'})),pitch:G('View',n('Pitch',pitch,-65,45,1,{unit:'°'})),
-    height:G('View',n('Camera height',height,2,65,.1)),fov:G('View',n('Field of view',56,28,92,1,{unit:'°'})),
     seed:G('Setup',n('Seed',seed,1,9999,1,{noPort:true})),...MASK_PROPS,...COMP_PROPS
   }
 });
@@ -292,10 +290,10 @@ export const TYPES = {
     contacts:G('Form',n('Contacts',6,0,20,1)),range:G('Form',n('Range',40,5,200,1,{unit:'NM'})),rings:G('Form',n('Rings',4,2,8,1)),size:G('Form',n('Size',80,10,100,1,{unit:'%'})),
     lineStyle:LINE_STYLE(),cellShape:CELL_SHAPE('Returns as'),labels:G('Look',bool('Labels',true)),hud:G('Look',bool('HUD',true)),color:G('Look',color('Color','#ffffff')),...COMP_PROPS}},
   waveform2d:ENGINE('waveforms','Waveform 2D','Flat audio-reactive line patterns.',{mode:pick('Waveform','circle',MODES.waveform2d.map(m=>m[0]),{labels:MODES.waveform2d}),...STYLE_PROPS},{},'2D'),
-  ocean:LANDSCAPE('Ocean','Bass builds uneven swells and kicks send crests across the water.',{seed:53,height:6,pitch:-8,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
-  iceField:LANDSCAPE('Ice Field','Musical hits open pale fractures in dark lake ice.',{seed:81,height:4.8,pitch:-17,sunHeading:25,sunHeight:28,haze:28,clouds:64}),
-  grassField:LANDSCAPE('Grass Field','Musical hits send gusts through a field of mixed grasses.',{seed:16,height:3.5,pitch:-5,sunHeading:-28,sunHeight:16,haze:25,clouds:33}),
-  mountains:LANDSCAPE('Mountains','Bass and transients shift the terrain in passing waves.',{seed:19,height:20,pitch:2,sunHeading:-37,sunHeight:22,haze:34,clouds:43}),
+  ocean:LANDSCAPE('Ocean','Bass builds uneven swells and kicks send crests across the water.',{seed:53,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
+  iceField:LANDSCAPE('Ice Field','Musical hits open pale fractures in dark lake ice.',{seed:81,sunHeading:25,sunHeight:28,haze:28,clouds:64}),
+  grassField:LANDSCAPE('Grass Field','Musical hits send gusts through a field of mixed grasses.',{seed:16,sunHeading:-28,sunHeight:16,haze:25,clouds:33}),
+  mountains:LANDSCAPE('Mountains','Bass and transients shift the terrain in passing waves.',{seed:19,sunHeading:-37,sunHeight:22,haze:34,clouds:43}),
   // 3D Object: every form and primitive (and your OBJ as Model), drawn Normal (solid, lit) or as a Waveform (audio-reactive lines).
   waveform3d:ENGINE('3d','3D Object','A 3D form drawn solid (Normal), as audio-reactive lines (Waveform) or as Polygons (faces that light up and move with the sound). Model loads OBJ, FBX, USD, GLB or glTF; GLB/USD materials render as imported PBR in Normal. Animated FBX / GLB / glTF models play (Animation speed can follow the sound). Its “object” output feeds a Cloner or WebGPU particles’ emit.',{mode:pick('3D Object','sphere',MODES.waveform3d.map(m=>m[0]),{labels:MODES.waveform3d}),
     render:pick('Rendering','waveform',OBJECT_RENDERS.map(r=>r[0]),{labels:OBJECT_RENDERS}),...RIGID_PROPS,...POSITION_PROPS,...PRIM_PROPS,...STYLE_PROPS,
@@ -1205,7 +1203,8 @@ export function validate(input) {
       return out;
     });
     if(clean.nodes.filter(nd=>nd.type==='output').length>1)throw Error('Only one Output is allowed per layer');
-    clean.edges=g.edges.map(e=>{if(!e)throw Error('Invalid connection');return {from:id(e.from),to:id(e.to),out:id(e.out),input:id(e.input),
+    const landscapeIds=new Set(clean.nodes.filter(nd=>TYPES[nd.type].group==='Environments').map(nd=>nd.id));
+    clean.edges=g.edges.filter(e=>!e||!landscapeIds.has(e.to)||!['heading','pitch','height','fov'].includes(e.input)).map(e=>{if(!e)throw Error('Invalid connection');return {from:id(e.from),to:id(e.to),out:id(e.out),input:id(e.input),
       ...(e.auto===true&&['a','b','c','d'].includes(e.input)&&clean.nodes.some(n=>n.id===e.to&&n.type==='merge')&&{auto:true})};});
     order(clean);return clean;
   });

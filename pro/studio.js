@@ -703,7 +703,7 @@ function compositeInputs(id,canvas,ctx,inputs,mode,blendOf,occlusion=true,lighti
     acc=shade(images[0].img,0);
     for(let i=1;i<images.length;i++){
       const next=surface(id+':scene'+i).canvas,img=images[i].img;
-      if(!composeScene(id+':scene'+i,acc,img,next)){const x=next.getContext('2d');x.drawImage(acc,0,0);x.drawImage(img,0,0);}
+      if(!composeScene(id+':scene'+i,acc,img,next,true,rigidChanged)){const x=next.getContext('2d');x.drawImage(acc,0,0);x.drawImage(img,0,0);}
       acc=shade(next,i);
     }
   }else if(spatial){
@@ -715,7 +715,7 @@ function compositeInputs(id,canvas,ctx,inputs,mode,blendOf,occlusion=true,lighti
     acc=depth[0];
     for(let i=1;i<depth.length;i++){
       const next=surface(id+':depth'+i).canvas;
-      composeScene(id+':depth'+i,acc,depth[i],next,false);acc=next;
+      composeScene(id+':depth'+i,acc,depth[i],next,false,rigidChanged);acc=next;
     }
   }
   colorScene(acc,canvas,()=>{
@@ -1213,7 +1213,7 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
     const sym=v.mods?._symmetryMode;
     if(sym&&sym!=='none'&&e.mode?.startsWith('sim')&&e.w?.applySymmetry){const sc=e.w.applySymmetry(canvas,sym,v.mods._symGap||0,'proSym');ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(sc,0,0);}
     if(volume){
-      const cm=mods,camera=JSON.stringify([(cm.pG3Yaw||0)+(cm._sceneYaw??0),cm.pG3Tilt??18,cm.pG3Zoom??(job.sharedScene?55:100),cm.pG3Focal??28,cm.pG3Orbit||0,cm.pG3OrbitSnd||0,view||{}]);
+      const cm=mods,camera=shared?sceneSignature(sceneCamera):JSON.stringify([(cm.pG3Yaw||0)+(cm._sceneYaw??0),cm.pG3Tilt??18,cm.pG3Zoom??(job.sharedScene?55:100),cm.pG3Focal??28,cm.pG3Orbit||0,cm.pG3OrbitSnd||0,view||{}]);
       const {canvas:depth,ctx:x}=surface(consumer+':depth');x.clearRect(0,0,WIDTH,HEIGHT);x.imageSmoothingEnabled=false;x.drawImage(e.fluid.depthCanvas,0,0,WIDTH,HEIGHT);
       if(v.mask)maskInto(depth,v.mask);
       if(!root)root={id:consumer,camera,kind:'particles',depth,occlusion:'',
@@ -1226,7 +1226,7 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         if(v.mask)maskInto(c,v.mask);
         if(sym&&sym!=='none'&&e.w.applySymmetry){const sc=e.w.applySymmetry(c,sym,v.mods._symGap||0,'proDepth'+(c===opaque?'o':'d'));const x=c.getContext('2d');x.clearRect(0,0,WIDTH,HEIGHT);x.drawImage(sc,0,0);}
       }
-      const common=job.sceneObject||job.sharedScene||job.emitObject,cm=mods||{},camera=JSON.stringify([(cm.pG3Yaw||0)+(cm._sceneYaw??0),cm.pG3Tilt??18,cm.pG3Zoom??(common?55:100),cm.pG3Focal??28,cm.pG3Orbit||0,cm.pG3OrbitSnd||0,view||{}]);
+      const common=job.sceneObject||job.sharedScene||job.emitObject,cm=mods||{},camera=shared?sceneSignature(sceneCamera):JSON.stringify([(cm.pG3Yaw||0)+(cm._sceneYaw??0),cm.pG3Tilt??18,cm.pG3Zoom??(common?55:100),cm.pG3Focal??28,cm.pG3Orbit||0,cm.pG3OrbitSnd||0,view||{}]);
       const particles=e.mode==='simparticles';
       if(!root)root={id:consumer,camera,kind:particles?'particles':'geometry',depth,opaque:particles||(v.comp?.o??100)<100?null:opaque,occlusion:'',
         refresh:maps=>{const out=e.draw({...job,renderOnly:true,occluders:maps},performanceSettings);if(out)capture(out);}};
@@ -1340,12 +1340,16 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         r.image=canvas;break;}
       case 'plainText':r.image=plainText(n.id,p,input(n,'audio')??SILENT);break;
       case 'ocean':case 'iceField':case 'grassField':case 'mountains':{
-        const {canvas,ctx}=surface(n.id),st=nstate(n.id,()=>({})),kind=LANDSCAPES[n.type];
+        const {canvas,ctx}=surface(n.id),depth=surface(n.id+':depth'),st=nstate(n.id,()=>({})),kind=LANDSCAPES[n.type];
         advanceLandscape(st,p,input(n,'audio')??projectSignal(),paused?0:dt,time,kind);
-        drawLandscape(ctx,WIDTH,HEIGHT,kind,p,st,g.view);
-        layerView.set(g.id,'landscape');
+        const distance=drawLandscape(ctx,WIDTH,HEIGHT,kind,p,st,sceneCamera,{depth:depth.ctx,
+          environment:state.settings.environment,lensEffects:performanceSettings?.lensEffects,shadows:state.settings.lighting.shadows});
+        sharedViewLayers.add(g.id);
         const opacity=p.compOpacity/100;
         if(opacity<1){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=`rgba(0,0,0,${opacity})`;ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.globalCompositeOperation='source-over';}
+        const camera=sceneSignature(sceneCamera),opaque=opacity===1?depth.canvas:null;
+        if(opacity>0)setScene(canvas,{camera,distance,depth:depth.canvas,opaque,
+          roots:[{id:n.id,camera,kind:'geometry',depth:depth.canvas,opaque}]});
         if(p.compBlend!=='source-over')blendOf.set(canvas,p.compBlend);
         r.image=canvas;break;}
       case 'attractor':{const c=strangeAttractor(n.id,p,input(n,'audio')??projectSignal(),dt),o=(p.compOpacity??100)/100;
@@ -1598,7 +1602,15 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
     if(!n.bypass&&t.inputs?.mask&&byInput.has(n.id+':mask')){
       const img=asImage(input(n,'mask'),n.id+':mk');
       if(img){const m={img,by:p.maskBy,inv:!!p.maskInvert,f:p.maskFeather||0,key:n.id+(p.maskBy||'')+(p.maskInvert?'i':'')+(p.maskFeather||0)};
-        if(r.image instanceof HTMLCanvasElement){const {canvas,ctx}=surface(n.id+':masked');ctx.drawImage(r.image,0,0,WIDTH,HEIGHT);maskInto(canvas,m);r.image=canvas;}
+        if(r.image instanceof HTMLCanvasElement){
+          const src=r.image,{canvas,ctx}=surface(n.id+':masked'),meta=sceneOf(src);
+          ctx.drawImage(src,0,0,WIDTH,HEIGHT);maskInto(canvas,m);
+          if(meta?.depth&&Object.hasOwn(LANDSCAPES,n.type)){
+            const d=surface(n.id+':maskedDepth');d.ctx.drawImage(meta.depth,0,0);maskInto(d.canvas,m);
+            setScene(canvas,{...meta,depth:d.canvas,opaque:null,roots:meta.roots.map(root=>({...root,depth:d.canvas,opaque:null}))});
+          }
+          r.image=canvas;
+        }
         if(r.shape&&!(r.shape instanceof HTMLCanvasElement))r.shape={...r.shape,mask:m};}
     }
     // Pictures made from a blended source (Palette, Post FX…) keep its blend; a Merge has already used it.
@@ -1696,7 +1708,7 @@ function dissolveDraw(dt){
 // Layers the engine cannot frame itself (2D, and pan/zoom of classic 3D) are moved and scaled as a picture.
 const layerView=new Map(),layerZoom=new Map(),layerBlend=new Map();
 const sharedViewLayers=new Set(),sharedRenderers=new Set();
-const hasSpatialView=g=>['sim','landscape'].includes(layerView.get(g.id));
+const hasSpatialView=g=>layerView.get(g.id)==='sim';
 function drawLayer(out,g,image){
   const v=g.view,zm=v?v.zm/(layerZoom.get(g.id)||1):1;if(!v||sharedViewLayers.has(g.id)||hasSpatialView(g)||(zm===1&&!v.px&&!v.py)){out.drawImage(image,0,0);return;}
   out.setTransform(zm,0,0,zm,WIDTH/2*(1-zm)+v.px*WIDTH/2,HEIGHT/2*(1-zm)-v.py*HEIGHT/2);out.drawImage(image,0,0);out.setTransform(1,0,0,1,0,0);
@@ -1704,6 +1716,8 @@ function drawLayer(out,g,image){
 // Blackout (a MIDI action): the whole output fades to black and back.
 const blackout={on:false,level:0};
 const sceneMotion={phase:0,motion:'static'};
+const sceneSignature=camera=>JSON.stringify([camera.turn+(camera.yaw||0),camera.tilt,camera.zoom,camera.focal,camera.orbit,camera.orbitSound,
+  {...VIEW0,px:camera.px||0,py:camera.py||0}]);
 function drawSceneGround(camera,ground){
   const e=engineFor('__ground'),mods={...GRAY,...applyShapeNode('camera3d',camera,{}),_sceneYaw:camera.yaw??0,
     pG3Nx:1,pG3Ny:1,pG3Nz:1,pG3Size:60,pG3ScX:0,pG3ScY:0,pG3ScZ:0,pG3Ao:0,pG3Shadow:0},
@@ -1713,7 +1727,7 @@ function drawSceneGround(camera,ground){
   if(!raw)return null;
   const {canvas,ctx}=surface('__ground:r');ctx.clearRect(0,0,WIDTH,HEIGHT);ctx.drawImage(raw,0,0,WIDTH,HEIGHT);
   const depth=surface('__ground:depth').canvas;depth.getContext('2d').drawImage(e.w.__agScene.depth,0,0,WIDTH,HEIGHT);
-  const signature=JSON.stringify([camera.turn+(camera.yaw||0),camera.tilt,camera.zoom,camera.focal,camera.orbit,camera.orbitSound,view]);
+  const signature=sceneSignature(camera);
   setScene(canvas,{camera:signature,distance:e.w.__agScene.distance,depth,opaque:null,roots:[{id:'__ground',camera:signature,kind:'geometry',depth,opaque:null,occlusion:''}]});
   return canvas;
 }
@@ -1798,7 +1812,7 @@ function draw(time,dt=1/30){
   }catch(error){renderErrors.push(error.message);}
   endSceneLighting();out.globalAlpha=1;out.globalCompositeOperation='source-over';
   if(mapped)mapTime=time;
-  if(previewImg){previewCtx.globalAlpha=1;previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.drawImage(previewImg,0,0,WIDTH,HEIGHT);}
+  if(previewImg){previewCtx.globalAlpha=1;previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.drawImage(shadeScene('__nodePreview',previewImg,state.settings.lighting,rigidChanged),0,0,WIDTH,HEIGHT);}
   else if(mapped)mapping.render(previewCtx,remoteDim(map3d.driftMapping(state.mapping,autoClock,mapAutoValues)),(src,sf)=>src==='ai'?aiTexOf(sf):src==='all'?program:mappingLayerImages.get(state.layers[src-1]?.id)||null,WIDTH,HEIGHT,time,{bands:A.bands,pulse:A.beatPulse,beat:clockBeat(time),bpm:clock.bpm,song:clock.source==='song'?songNow:null,cam:camMapFrame(),tagShow:tagMode?mapSel:null,res:exporting?1:mapLoad.res});
   dissolveDraw(paused?0:dt);
   blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
@@ -2822,7 +2836,7 @@ function renderEmitter(root,n){
     dimensions.setAttribute('role','group');dimensions.setAttribute('aria-label','Dimensions');
     s.append(ui.field('Dimensions',dimensions));
   }
-  if(['waveform3d','cloner','splat'].includes(n.type)||worldParticles||n.type==='gpuParticles'&&n.props.mode==='simfluid3d'){
+  if(['waveform3d','cloner','splat'].includes(n.type)||Object.hasOwn(LANDSCAPES,n.type)||worldParticles||n.type==='gpuParticles'&&n.props.mode==='simfluid3d'){
     const camera=el('button','mbtn','Scene camera');camera.type='button';camera.dataset.property='sceneCameraOpen';
     camera.onclick=()=>{if(!sceneInspector)$('sceneSettings').click();};s.append(camera);
   }
@@ -3419,7 +3433,7 @@ function editScene(key,value,label){
 }
 function renderSceneCamera(root){
   const camera=state.settings.camera;
-  root.append(el('p','insp-note','One camera for every 3D object, cloner, 3D particle system and fluid. Preview navigation moves this camera; object transforms stay on their nodes.'));
+  root.append(el('p','insp-note','One camera for 3D objects, cloners, 3D particles, fluids, and environments. Preview navigation moves this camera.'));
   const motion=section(root,'Movement');
   motion.append(ui.chips({options:CAMERA_MOTIONS,value:camera.motion,property:'sceneCamera:motion',
     onChange:v=>editScene('camera',{...state.settings.camera,motion:v},'Camera movement: '+v)}));
@@ -3660,7 +3674,6 @@ const viewOff=()=>!!pinNode()||!!pinDrag||mapActive();
 let viewDrag=null,wheelTimer=0;
 const viewLayer=()=>state.layers.find(g=>previewId&&g.nodes.some(n=>n.id===previewId))||graph();
 function viewCam(g){
-  if(layerView.get(g.id)==='landscape'&&!sharedViewLayers.has(g.id))return null;
   const spatial=previewId?sharedViewLayers.has(g.id):sharedViewLayers.size>0;
   return spatial?{id:null,props:state.settings.camera}:null;
 }
@@ -3674,6 +3687,7 @@ async function frameScene(){
     for(const e of engines.values())if(e.w?.__agScene)e.w.__agScene.frameRequested=true;
     draw(elapsed);
     if(!sharedRenderers.size){
+      if(sharedViewLayers.size)return editScene('camera',{...state.settings.camera,zoom:SCENE_CAMERA.zoom,px:0,py:0},'Framed scene');
       return edit(p=>{for(const g of p.layers)if(g.visible)delete g.view;},'Framed scene');
     }
     const snapshot=state;let radius=0;
@@ -3742,7 +3756,7 @@ preview.addEventListener('pointermove',ev=>{if(!touches.has(ev.pointerId))return
   if(pinch&&touches.size===2){const [a,b]=[...touches.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1])||1;zoomView(d/pinch.d,(a[0]+b[0])/2,(a[1]+b[1])/2,'Pinch zoom');pinch.d=d;ev.stopImmediatePropagation();}},true);
 const dropTouch=ev=>{touches.delete(ev.pointerId);if(touches.size<2)pinch=null;};
 preview.addEventListener('pointerup',dropTouch,true);preview.addEventListener('pointercancel',dropTouch,true);
-preview.addEventListener('dblclick',()=>{if(viewOff())return;const g=viewLayer(),cam=viewCam(g),T=TYPES.camera3d.props;if(!cam&&!g.view)return;
+preview.addEventListener('dblclick',()=>{if(viewOff())return;const g=viewLayer(),cam=viewCam(g);if(!cam&&!g.view)return;
   if(cam?.id===null){setCam(null,c=>{for(const k of ['turn','tilt','zoom'])c[k]=SCENE_CAMERA[k];c.px=c.py=0;});liveCommit('Reset scene view');return;}
   setView(g.id,v=>Object.assign(v,VIEW0));liveCommit('Reset view');});
 

@@ -112,7 +112,7 @@ function digest(data){
   return data.length+':'+(a>>>0).toString(36)+':'+(b>>>0).toString(36);
 }
 // Caches only downsampled upload images under a content digest, so stale scenes do not retain decoded HDRs or base64 strings.
-function imageFor(data){
+export function environmentPixels(data){
   if(data===lastData)return lastImage;
   const id=digest(data);let image=decoded.get(id);
   if(image)decoded.delete(id);
@@ -123,7 +123,7 @@ function imageFor(data){
 }
 export function clearEnvironmentCache(){decoded.clear();lastData=lastImage=null;}
 export function validateEnvironment(value){
-  if(value?.data)imageFor(value.data);
+  if(value?.data)environmentPixels(value.data);
   return value;
 }
 export async function importEnvironment(file){
@@ -224,7 +224,7 @@ export function installEnvironment(w){
     pipeline=dev.createComputePipeline({layout:'auto',compute:{module,entryPoint:'main'}});
   }
   function rebuild(dev,data){
-    const image=data?imageFor(data):null;
+    const image=data?environmentPixels(data):null;
     const scaled=image?image:{width:1,height:1,pixels:new Uint16Array(4)};
     const {width,height,pixels}=scaled;
     const levels=1+Math.floor(Math.log2(Math.max(width,height)));
