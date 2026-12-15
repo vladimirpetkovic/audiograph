@@ -31,6 +31,7 @@ import * as cutter from './cutter.js';
 import {hostLink,localLink} from './remote-link.js';
 import qrcode from './vendor/qrcode.js';
 import {parseCamera} from './camera-import.js';
+import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
 import {SCENES} from './scenes.js';
@@ -1338,6 +1339,15 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         else{r.brightness=0;r.motion=0;}
         r.image=canvas;break;}
       case 'plainText':r.image=plainText(n.id,p,input(n,'audio')??SILENT);break;
+      case 'ocean':case 'iceField':case 'grassField':case 'mountains':{
+        const {canvas,ctx}=surface(n.id),st=nstate(n.id,()=>({}));
+        advanceLandscape(st,p,input(n,'audio')??projectSignal(),paused?0:dt,time);
+        drawLandscape(ctx,WIDTH,HEIGHT,LANDSCAPES[n.type],p,st,g.view);
+        layerView.set(g.id,'landscape');
+        const opacity=p.compOpacity/100;
+        if(opacity<1){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=`rgba(0,0,0,${opacity})`;ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.globalCompositeOperation='source-over';}
+        if(p.compBlend!=='source-over')blendOf.set(canvas,p.compBlend);
+        r.image=canvas;break;}
       case 'attractor':{const c=strangeAttractor(n.id,p,input(n,'audio')??projectSignal(),dt),o=(p.compOpacity??100)/100;
         if(o<1){const x=c.getContext('2d');x.globalCompositeOperation='destination-in';x.fillStyle=`rgba(0,0,0,${o})`;x.fillRect(0,0,WIDTH,HEIGHT);x.globalCompositeOperation='source-over';}
         if(p.compBlend&&p.compBlend!=='source-over')blendOf.set(c,p.compBlend);r.image=c;break;}
@@ -1686,8 +1696,9 @@ function dissolveDraw(dt){
 // Layers the engine cannot frame itself (2D, and pan/zoom of classic 3D) are moved and scaled as a picture.
 const layerView=new Map(),layerZoom=new Map(),layerBlend=new Map();
 const sharedViewLayers=new Set(),sharedRenderers=new Set();
+const hasSpatialView=g=>['sim','landscape'].includes(layerView.get(g.id));
 function drawLayer(out,g,image){
-  const v=g.view,zm=v?v.zm/(layerZoom.get(g.id)||1):1;if(!v||sharedViewLayers.has(g.id)||layerView.get(g.id)==='sim'||(zm===1&&!v.px&&!v.py)){out.drawImage(image,0,0);return;}
+  const v=g.view,zm=v?v.zm/(layerZoom.get(g.id)||1):1;if(!v||sharedViewLayers.has(g.id)||hasSpatialView(g)||(zm===1&&!v.px&&!v.py)){out.drawImage(image,0,0);return;}
   out.setTransform(zm,0,0,zm,WIDTH/2*(1-zm)+v.px*WIDTH/2,HEIGHT/2*(1-zm)-v.py*HEIGHT/2);out.drawImage(image,0,0);out.setTransform(1,0,0,1,0,0);
 }
 // Blackout (a MIDI action): the whole output fades to black and back.
@@ -1989,7 +2000,7 @@ function renderLibrary(){
 }
 const CUSTOM_COLOR='#e5e7eb';
 // Waveforms and Emitters are listed per mode: each waveform / simulation is its own library entry.
-const GROUPS={inputs:['Media','Data'],waveforms:['Classic','Organic','Math','Tech','Media'],emitters:['Simple emitters','WebGPU emitters'],'3d':['Objects','Cloner','Effectors','Look'],deformers:['Bend','Symmetry','Noise']};
+const GROUPS={inputs:['Media','Data'],waveforms:['Classic','Organic','Math','Tech','Media'],emitters:['Simple emitters','WebGPU emitters'],'3d':['Objects','Environments','Cloner','Effectors','Look'],deformers:['Bend','Symmetry','Noise']};
 function groupedItems(cat){
   const items=[];
   for(const t of Object.keys(TYPES).filter(t=>TYPES[t].category===cat&&!TYPES[t].retired)){
@@ -3649,6 +3660,7 @@ const viewOff=()=>!!pinNode()||!!pinDrag||mapActive();
 let viewDrag=null,wheelTimer=0;
 const viewLayer=()=>state.layers.find(g=>previewId&&g.nodes.some(n=>n.id===previewId))||graph();
 function viewCam(g){
+  if(layerView.get(g.id)==='landscape'&&!sharedViewLayers.has(g.id))return null;
   const spatial=previewId?sharedViewLayers.has(g.id):sharedViewLayers.size>0;
   return spatial?{id:null,props:state.settings.camera}:null;
 }
@@ -3706,7 +3718,7 @@ preview.addEventListener('contextmenu',ev=>{if(!viewOff())ev.preventDefault();})
 function zoomView(k,cx,cy,label='Zoomed view'){
   const g=viewLayer(),cam=viewCam(g);
   if(cam){setCam(cam.id,c=>{c.zoom=Math.max(CAMERA_ZOOM_MIN,Math.min(CAMERA_ZOOM_MAX,c.zoom*k));});clearTimeout(wheelTimer);wheelTimer=setTimeout(()=>liveCommit('3D camera: zoom'),350);return;}
-  const r=preview.getBoundingClientRect(),u=(cx-r.left)/r.width*2-1,w=(cy-r.top)/r.height*2-1,flat=layerView.get(g.id)!=='sim';
+  const r=preview.getBoundingClientRect(),u=(cx-r.left)/r.width*2-1,w=(cy-r.top)/r.height*2-1,flat=!hasSpatialView(g);
   setView(g.id,v=>{const z=Math.max(.2,Math.min(6,v.zm*k));
     // 2D zooms toward the pointer; 3D dollies the camera.
     if(flat){v.px=u-z*(u-v.px)/v.zm;v.py=z*(w+v.py)/v.zm-w;}v.zm=z;});
