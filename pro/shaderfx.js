@@ -134,6 +134,13 @@ export function shaderInto(ctx,src,code,opts){
 }
 
 // ── Built-in shaders ──
+export const RGB_SPLIT=`void mainImage(out vec4 o,in vec2 fc){
+  vec2 uv=fc/iResolution.xy,shift=vec2(uKnob[0]*.025,0.);
+  vec4 r=texture(iChannel0,uv+shift),g=texture(iChannel0,uv),b=texture(iChannel0,uv-shift);
+  float alpha=max(r.a,max(g.a,b.a));
+  vec3 color=vec3(r.r*r.a,g.g*g.a,b.b*b.a);
+  o=vec4(alpha>0.?color/alpha:vec3(0.),alpha);
+}`;
 // Melt: bright areas drip downward like wax, longer and faster with the sound; quiet passages let it heal.
 export const MELT=`uniform float drip; // @knob 0..1
 uniform float speed; // @knob 0..1

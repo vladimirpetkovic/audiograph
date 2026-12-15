@@ -14,11 +14,12 @@ import {sceneOf,setScene,composeScene,occludeScene,pruneScenes} from './scene3d.
 import {shadeScene,pruneSceneLighting,beginSceneLighting,endSceneLighting} from './scene-lighting.js';
 import {collisionField} from './colliders.js';
 import * as ui from './ui.js';
+import {controlTarget,controlId,controlValue,driftControls} from './knob-auto.js';
 import {needsWarp,warpInto} from './warp.js';
 import {glassInto} from './glass.js';
 import {putAsset,getAsset,pruneAssets,zip,unzip,isZip} from './media-store.js';
 import {colorAdjustInto,lutInto,parseCube,encodeLut} from './color-grade.js';
-import {shaderInto,checkShader,dropShaderState,releaseShaders,parseKnobs,knobDefault,knobValues,MELT,TUNNEL,WARP_TUNNEL,SHADER_EXAMPLES} from './shaderfx.js';
+import {shaderInto,checkShader,dropShaderState,releaseShaders,parseKnobs,knobDefault,knobValues,MELT,TUNNEL,WARP_TUNNEL,RGB_SPLIT,SHADER_EXAMPLES} from './shaderfx.js';
 import {cleanView,spinProps,WATER_HEIGHT,midiKnob,COMP_KEYS,MODE_GROUPS} from './graph.js';
 import * as MV from './mathviz.js';
 import {ATTRACTORS,attractorParams,rk4,seedAttractor} from './attractors.js';
@@ -109,7 +110,7 @@ let multi=new Set();
 const uiZ=()=>parseFloat(getComputedStyle(document.body).zoom)||1;
 const DATA_INPUTS=new Set(['computer','clock','pointer','midi','liveData']),lastOuts=new Map();
 const lastValues=new Map(),history=[],future=[],engines=new Map(),surfaces=new Map(),view={x:20,y:20,zoom:.9},nodeState=new Map(),fxSlots=new Map(),thumbs=new Map();
-const shaderErrors=new Map(),SHADER_NODES=new Set(['melt','tunnel','warpTunnel','shader']);
+const shaderErrors=new Map(),SHADER_NODES=new Set(['melt','tunnel','warpTunnel','shader','glitch']);
 let plans=new Map(),frame=0,lastTime=0,elapsed=0,renderErrors=[],nodeErrors=new Set(),statusSource='action',liveBefore=null;
 let collisionMeshes=new Map();
 const groundPlacements=new Map();
@@ -1055,7 +1056,6 @@ function maskInto(canvas,m){
 }
 // Glitch: slices, RGB split, blocks and stutter on a rendered frame, scaled by how hard the sound hits (g.k, 0–1).
 let glitchTmp=null;const glitchHist=new Map();
-let glitchCh=null;
 function glitchInto(canvas,g){
   const W=canvas.width,H=canvas.height,ctx=canvas.getContext('2d');
   let hist=glitchHist.get(g.id);if(!hist||hist.width!==W||hist.height!==H){hist=document.createElement('canvas');hist.width=W;hist.height=H;glitchHist.set(g.id,hist);}
@@ -1073,18 +1073,17 @@ function glitchInto(canvas,g){
       ctx.clearRect(dx,dy,w,h);ctx.drawImage(glitchTmp,sx,sy,w,h,dx,dy,w,h);}
     ctx.restore();
     // Slices and RGB split, drawn on the GPU (no pixel readback): shifted strips, then each colour channel offset and added back.
-    const ns=Math.round(g.slices/100*g.k*14),rs=Math.round(g.rgb/100*g.k*W*.025);
+    const ns=Math.round(g.slices/100*g.k*14),rs=g.rgb/100*g.k;
     if(ns||rs){
       tc.clearRect(0,0,W,H);tc.drawImage(canvas,0,0);
       ctx.save();ctx.resetTransform();
       for(let i=0;i<ns;i++){const y=Math.floor(rnd()*H),h=Math.max(1,Math.floor((.005+rnd()*.07)*H)),dx=Math.round((rnd()-.5)*2*W*.12*g.k);ctx.clearRect(0,y,W,h);ctx.drawImage(glitchTmp,0,y,W,h,dx,y,W,h);if(dx>0)ctx.drawImage(glitchTmp,0,y,1,h,0,y,dx,h);else if(dx<0)ctx.drawImage(glitchTmp,W-1,y,1,h,W+dx,y,-dx,h);}
-      if(rs){tc.clearRect(0,0,W,H);tc.drawImage(canvas,0,0);
-        glitchCh||=document.createElement('canvas');if(glitchCh.width!==W||glitchCh.height!==H){glitchCh.width=W;glitchCh.height=H;}const cc=glitchCh.getContext('2d');
-        ctx.globalCompositeOperation='copy';ctx.fillStyle='rgba(0,0,0,0)';ctx.fillRect(0,0,W,H);
-        for(const [col,dx] of [['#f00',rs],['#0f0',0],['#00f',-rs]]){cc.globalCompositeOperation='copy';cc.drawImage(glitchTmp,-dx,0);cc.globalCompositeOperation='multiply';cc.fillStyle=col;cc.fillRect(0,0,W,H);cc.globalCompositeOperation='destination-in';cc.drawImage(glitchTmp,-dx,0);
-          ctx.globalCompositeOperation='lighter';ctx.drawImage(glitchCh,0,0);}
-      }
       ctx.restore();
+      if(rs){
+        tc.clearRect(0,0,W,H);tc.drawImage(canvas,0,0);
+        const error=shaderInto(ctx,glitchTmp,RGB_SPLIT,{id:g.id+':rgb',knobs:[rs]});
+        if(error)throw error;
+      }
     }
   }
   // Stutter history: the last clean frame, refreshed now and then while glitching so it never goes stale.
@@ -1668,7 +1667,28 @@ function keepMappingLayer(id,image){
 function drawThumb(id,src){const cv=thumbs.get(id);if(!cv?.isConnected)return;const c=cv.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,cv.width,cv.height);c.drawImage(src,0,0,cv.width,cv.height);}
 // Auto knobs: a shared clock (scaled by the Auto speed) and the drifted values shown on the knobs.
 let autoClock=0,knobAutoSpeed=1;const autoValues=new Map(),mapAutoValues=new Map();
+const controlAutoValues=new Map();
+let renderedProjectors=null;
+ui.setKnobAutoProvider(opts=>{
+  const property=opts.property,n=findNode(selected);
+  if(n&&TYPES[n.type].props[property]?.kind==='number')return autoOpts(n,property,TYPES[n.type].props[property]);
+  const target=controlTarget(property,property==='layerOpacity'?graph().id:mapSel||'');
+  if(!target)throw Error('Missing Auto binding for knob: '+property);
+  const id=target.id,key=controlId({property,id}),entry=()=>state.settings.knobAuto?.find(e=>controlId(e)===key);
+  return {auto:!!entry(),controlAuto:key,onAuto:on=>edit(p=>{
+    const entries=(p.settings.knobAuto||[]).filter(e=>controlId(e)!==key);
+    if(on)entries.push({property,id,min:opts.min,max:opts.max,step:opts.step,home:opts.value});
+    p.settings={...p.settings,knobAuto:entries};
+  },`${opts.label}: auto ${on?'on':'off'}`),
+  onInput:value=>{
+    opts.onInput?.(value);
+    const e=entry();if(e){e.home=value;if(paused)draw(elapsed,0);}
+  }};
+});
 function showAutoKnobs(){
+  for(const b of document.querySelectorAll('.knob.auto[data-control-auto]')){
+    const value=controlAutoValues.get(b.dataset.controlAuto);if(value!==undefined)b.show?.(value);
+  }
   if(!selected)return;
   for(const b of document.querySelectorAll('#properties .knob.auto')){const k=b.querySelector('.knob-auto')?.dataset.auto;const v=autoValues.get(selected+':'+k);if(v!==undefined)b.show?.(v);}
 }
@@ -1733,12 +1753,34 @@ function drawSceneGround(camera,ground){
 }
 function draw(time,dt=1/30){
   if(pageHidden&&!exporting)return;
+  if(!paused)autoClock+=dt*knobAutoSpeed;
+  readAudio(time);
+  if(!paused){
+    const homes=[];
+    try{
+      for(const entry of state.settings.knobAuto||[]){
+        const target=controlTarget(entry.property,entry.id);
+        if(!['autopilot','morph'].includes(target.scope))continue;
+        const home=target.scope==='autopilot'?ap[target.path]:target.path==='duration'?tm.duration:entry.home;
+        const value=controlValue(entry,home,autoClock);controlAutoValues.set(controlId(entry),value);
+        if(target.scope==='autopilot'){homes.push([ap,target.path,ap[target.path]]);ap[target.path]=value;}
+        else if(target.path==='duration'){homes.push([tm,'duration',tm.duration]);tm.duration=value;}
+        else{tm.playing=false;tm.scrub(value);attempt(tmSetPair);}
+      }
+      autopilotStep(dt);
+    }finally{for(const [object,key,value] of homes)object[key]=value;}
+  }
+  const home=state;state=driftControls(home,autoClock,controlAutoValues,time);
+  try{drawFrame(time,dt);}
+  finally{state=home;}
+}
+function drawFrame(time,dt){
   beginSceneLighting();
   drawSeq++;
   dissolveCheck();
-  if(!paused)autoClock+=dt*knobAutoSpeed;
-  readAudio(time);if(!paused)autopilotStep(dt);renderErrors=[];const prevErrors=nodeErrors;nodeErrors=new Set();
+  renderErrors=[];const prevErrors=nodeErrors;nodeErrors=new Set();
   const mapped=mapActive(),out=mapped?programCtx:previewCtx;previewImg=null;
+  renderedProjectors=state.mapping?.projectors??null;
   const previewLayer=previewId?state.layers.find(g=>g.nodes.some(n=>n.id===previewId)):null;if(previewId&&!previewLayer)setPreview(null);
   out.globalAlpha=1;out.filter='none';out.globalCompositeOperation='source-over';out.fillStyle=state.settings?.background??SCENE_DEFAULTS.background;out.fillRect(0,0,WIDTH,HEIGHT);
   const camera=state.settings.camera;
@@ -2425,7 +2467,7 @@ const optGroup=label=>(OPT_GROUPS.find(([,re])=>re.test(label||''))||['Form'])[0
 function setProp(n,key,value,label){return edit((p,g)=>{g.nodes.find(x=>x.id===n.id).props[key]=value;},`${TYPES[n.type].label}: ${label}`);}
 const CAM_VIEW_KNOBS=new Set(['pObjPersp','pObjTilt','pObjRotate','pGsOrbit','pGsTilt','pGsZoom','pG3Yaw','pG3Tilt','pG3Zoom','pG3Focal','pG3Orbit','pG3OrbitSnd']);
 function autoOpts(n,key,s){
-  if(s&&(s.kind!=='number'||s.noPort))return {};
+  if(s&&s.kind!=='number')return {};
   return {auto:!!n.auto?.includes(key),onAuto:on=>edit((p,g)=>{const x=g.nodes.find(x=>x.id===n.id),a=new Set(x.auto||[]);on?a.add(key):a.delete(key);if(a.size)x.auto=[...a];else delete x.auto;},`${s?.label||'Knob'}: auto ${on?'on':'off'}`)};
 }
 function focalKnob(s,value,def,property,onInput,onChange){
@@ -3773,7 +3815,7 @@ function outputFrame(w,d,i){
     const dpr=w.devicePixelRatio||1,W=Math.round(w.innerWidth*dpr),H=Math.round(w.innerHeight*dpr),vw=preview.width,vh=preview.height,key=W+'x'+H+'x'+vw+'x'+vh;
     if(seq===drawSeq&&size===key)return;seq=drawSeq;size=key;c.dataset.src=vw+'x'+vh;
     if(c.width!==W||c.height!==H){c.width=W;c.height=H;}ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
-    const P=curMap().projectors,sl=mapping.projectorSlices(P)[i];if(!sl||!vw||!vh)return;
+    const P=renderedProjectors||curMap().projectors,sl=mapping.projectorSlices(P)[i];if(!sl||!vw||!vh)return;
     const sw=sl.w*vw,k=Math.min(W/sw,H/vh),dw=sw*k,dh=vh*k,dx=(W-dw)/2,dy=(H-dh)/2;ctx.imageSmoothingQuality='high';ctx.drawImage(preview,sl.x*vw,0,sw,vh,dx,dy,dw,dh);
     for(const [o,side] of [[sl.left,0],[sl.right,1]]){if(!o)continue;const ow=o*dw,x0=side?dx+dw-ow:dx,g=ctx.createLinearGradient(side?dx+dw:dx,0,side?dx+dw-ow:dx+ow,0);
       for(let j=0;j<=16;j++)g.addColorStop(j/16,`rgba(0,0,0,${1-mapping.blendRamp(j/16,P.gamma)})`);ctx.fillStyle=g;ctx.fillRect(x0,dy,ow,dh);}};

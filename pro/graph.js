@@ -7,6 +7,7 @@ import {SHADER_EXAMPLES,SHADER_DEFAULT,parseKnobs,knobDefault} from './shaderfx.
 import {TEMPLATE_NAMES} from './morph.js';
 import {legacyPosition} from './object-transform.js';
 import {wander} from './wander.js';
+import {cleanControlAuto,FOCAL_LENGTHS} from './knob-auto.js';
 import {validateEnvironment} from './environment.js';
 import {CAMERA_MOTIONS} from './camera.js';
 import {withMaterials} from './model-materials.js';
@@ -386,7 +387,7 @@ export const TYPES = {
     floor:G('Floor',C3('Floor',0,0,100,'pG3Floor',5)),floorHeight:G('Floor',C3('Height',0,-100,100,'pG3FloorY',5)),floorTint:G('Floor',C3('Tint',30,0,100,'pG3FloorTint',5))}),
   camera3d:C3D('Look','3D camera','Rotate, orbit (on its own or with the music), tilt and zoom, lens focal length (14–200 mm), depth of field (every 3D Object render, Waveform included) and motion blur. Drag in the preview to look around.',{
     turn:C3('Rotate',0,-180,180,'pG3Yaw'),orbit:C3('Orbit',0,-100,100,'pG3Orbit'),orbitSound:C3('Orbit with sound',0,0,100,'pG3OrbitSnd',5),tilt:C3('Tilt',18,-180,180,'pG3Tilt'),zoom:C3('Zoom',100,30,300,'pG3Zoom',5),
-    focal:G('Lens',pick('Focal length','28',['14','18','24','28','35','50','85','135','200'],{key:'pG3Focal',sims:['simcloner','simparticles','simfluid3d'],labels:[['14','14 mm ultra wide'],['18','18 mm'],['24','24 mm wide'],['28','28 mm'],['35','35 mm'],['50','50 mm normal'],['85','85 mm portrait'],['135','135 mm tele'],['200','200 mm long tele']]})),dof:G('Lens',C3('Depth of field',0,0,100,'pG3Dof',5)),focus:G('Lens',C3('Focus',50,0,100,'pG3Focus',5)),blur:G('Lens',C3('Motion blur',0,0,100,'pG3Mb',5))}),
+    focal:G('Lens',pick('Focal length','28',FOCAL_LENGTHS,{key:'pG3Focal',sims:['simcloner','simparticles','simfluid3d'],labels:[['14','14 mm ultra wide'],['18','18 mm'],['24','24 mm wide'],['28','28 mm'],['35','35 mm'],['50','50 mm normal'],['85','85 mm portrait'],['135','135 mm tele'],['200','200 mm long tele']]})),dof:G('Lens',C3('Depth of field',0,0,100,'pG3Dof',5)),focus:G('Lens',C3('Focus',50,0,100,'pG3Focus',5)),blur:G('Lens',C3('Motion blur',0,0,100,'pG3Mb',5))}),
   // Deformers
   symmetry:{category:'deformers',group:'Symmetry',label:'Symmetry',description:'Repeat the shape: mirror across X / Y or turn it into 3- to 8-fold rotations.',...SHAPE_IO,props:{
     mode:pick('Symmetry','r6',SYMS.map(s=>s[0]),{labels:SYMS,key:'_symmetryMode'}),gap:n('Gap',0,0,100,1,{key:'_symGap'})}},
@@ -1159,6 +1160,7 @@ function cleanSceneSettings(s){
       out.camera=Object.fromEntries(Object.entries(SCENE_CAMERA_PROPS).map(([k,spec])=>[k,cleanProp(spec,camera[k]??SCENE_CAMERA[k],spec.label)]));
     }
   }
+  const knobAuto=cleanControlAuto(s.knobAuto);if(knobAuto.length)out.knobAuto=knobAuto;
   return out;
 }
 // Loaded files, by slot: {main|emit: {key, name}}; the key finds the file in this browser's media store or a bundle.
@@ -1194,7 +1196,7 @@ export function validate(input) {
       for(const [key,s] of Object.entries(TYPES[nd.type].props))props[key]=cleanProp(s,src[key],s.label);
       const out={id:unique(nd.id),type:nd.type,x:finite(nd.x,-10000,10000,'Node X'),y:finite(nd.y,-10000,10000,'Node Y'),props};
       if(nd.auto!==undefined){
-        if(!Array.isArray(nd.auto)||nd.auto.length>64)throw Error('Invalid auto knobs');
+        if(!Array.isArray(nd.auto)||nd.auto.length>256)throw Error('Invalid auto knobs');
         const auto=[...new Set(nd.auto)].filter(k=>typeof k==='string'&&(autoKnob(nd.type,k)));if(auto.length)out.auto=auto;
       }
       if(nd.bypass===true&&nd.type!=='output')out.bypass=true;
@@ -1226,16 +1228,17 @@ export function midiKnob(type,key){
   const s=TYPES[type]?.props[key];if(s)return ['number','bool','select'].includes(s.kind);
   return !!TYPES[type]?.engine&&/^opt:[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(key);
 }
-// Knobs that can run in Auto mode: number properties with a port, and renderer option knobs ("opt:<id>").
+// Knobs that can run in Auto mode: all number properties and renderer option knobs ("opt:<id>").
 export function autoKnob(type,key){
-  const s=TYPES[type]?.props[key];if(s)return s.kind==='number'&&!s.noPort;
+  const s=TYPES[type]?.props[key];if(s)return s.kind==='number';
   return !!TYPES[type]?.engine&&/^opt:[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(key);
 }
 // Auto drift: every knob wanders on its own random path around its value (±35% of its range).
 // Angles (3D tilt and rotate) sway at most ±25°: a wider swing turns the picture edge-on.
 export function autoDrift(s,home,seed,clock){
   const amp=s.rad||/tilt|^rot[XYZ]$/i.test(s.key||'')?Math.min(25,(s.max-s.min)*.35):(s.max-s.min)*.35;
-  return Math.max(s.min,Math.min(s.max,home+wander(seed,clock)*amp));
+  const value=Math.max(s.min,Math.min(s.max,home+wander(seed,clock)*amp));
+  return s.noPort?Math.max(s.min,Math.min(s.max,s.min+Math.round((value-s.min)/s.step)*s.step)):value;
 }
 export function connect(graph,from,out,to,input) {
   const candidate={from,out,to,input},edges=graph.edges.filter(e=>e.to!==to||e.input!==input);

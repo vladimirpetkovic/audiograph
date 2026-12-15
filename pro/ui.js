@@ -2,6 +2,8 @@
 const ARC = 'M7.272 32.728A18 18 0 1 1 32.728 32.728';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
+let knobAutoProvider;
+export function setKnobAutoProvider(provider){knobAutoProvider=provider;}
 
 export function el(tag, className, text) {
   const n = document.createElement(tag);
@@ -13,6 +15,7 @@ export function el(tag, className, text) {
 const decimals = (s) => { const t = String(s); return t.includes('.') ? t.split('.')[1].length : 0; };
 
 export function knob(opts) {
+  if(!opts.onAuto&&knobAutoProvider)opts={...opts,...knobAutoProvider(opts)};
   const min = +(opts.min ?? 0), max = +(opts.max ?? 1), step = +(opts.step || 0.01);
   const def = opts.def ?? opts.value ?? min, dp = decimals(step), id = ++uid;
   const snap = (v) => {
@@ -23,6 +26,7 @@ export function knob(opts) {
   let value = snap(opts.value ?? def);
 
   const root = el('div', 'knob' + (opts.modulated ? ' mod' : ''));
+  if(opts.controlAuto)root.dataset.controlAuto=opts.controlAuto;
   const dial = el('div', 'knob-dial');
   dial.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs>
 <radialGradient id="kg${id}" cx="40%" cy="30%" r="80%"><stop offset="0" stop-color="#404047"/><stop offset="1" stop-color="#202025"/></radialGradient></defs>
