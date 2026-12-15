@@ -148,8 +148,8 @@ float mountain(vec2 p){
 float terrain(vec2 p){
   if(uKind==1){
     float ring=length(p-vec2(uImpact.z,-13.))-uImpact.y*38.;
-    return .18*sin(p.y*.23+p.x*.14)+.52*(noise(p*.079)-.5)
-      +uImpact.x*uWeather.z*.43*exp(-abs(ring)*.094)*sin(ring*.28);
+    return .028*sin(p.y*.23+p.x*.14)+.12*(noise(p*.079)-.5)
+      +uImpact.x*uWeather.z*.16*exp(-abs(ring)*.094)*sin(ring*.28);
   }
   if(uKind==2)return meadow(p);
   return mountain(p);
@@ -162,7 +162,7 @@ vec4 project(vec3 p){
 vec3 skyBase(vec3 dir){
   float y=max(0.,dir.y),warm=1.-smoothstep(.025,.58,uSun.y);
   vec3 rim=mix(vec3(.66,.79,.84),vec3(.94,.68,.44),warm*.82);
-  if(uKind==1)rim=mix(rim,vec3(.67,.77,.87),.45);
+  if(uKind==1)rim=mix(rim,vec3(.70,.79,.87),.88);
   vec3 zen=mix(vec3(.13,.36,.62),vec3(.17,.25,.43),warm*.8);
   float light=max(0.,dot(dir,uSun));
   return mix(rim,zen,1.-exp(-y*2.8))+vec3(.32,.185,.081)*pow(light,12.)*(.32+.68*warm);
@@ -276,25 +276,40 @@ void main(){
       c=mix(c,mix(vec3(.46,.69,.69),vec3(.90,.95,.92),froth),foam*detail*(.46+.43*froth));
     }
   }else if(uKind==1){
-    float grain=fbm(p*.24),vein=fbm(p*.065+12.);
-    vec2 crack=iceCracks(p*.107+vec2(grain,vein)*.51);
-    vec2 slivers=iceCracks(p*.35+vec2(grain,vein)*.86);
+    float grain=fbm(p*.28),vein=fbm(p*.072+12.);
+    vec2 warp=vec2(grain,fbm(p*.22+9.));
+    vec2 surfaceUV=vec2(p.x+.26*p.y,p.y-.12*p.x)*.074+(warp-.5)*.27;
+    vec2 crack=iceCracks(surfaceUV);
+    // Offset the buried layers along the view ray, so they don't read as lines painted on top.
+    vec2 parallax=V.xz/(max(0.,V.y)+.46);
+    vec2 buried=iceCracks(surfaceUV-parallax*.046);
+    vec2 slivers=iceCracks((p-parallax*.85)*.26+(warp-.5)*.71);
     float ring=length(p-vec2(uImpact.z,-13.))-uImpact.y*38.;
-    float stress=clamp(uWeather.z*(uSound.x*.10+uImpact.x*(.29+.90*exp(-abs(ring)*.105))),0.,1.);
-    float weak=smoothstep(.10,.64,grain*.69+crack.y*.55);
-    float width=.003+.095*stress*weak,aa=min(.034,max(fwidth(crack.x),length(fwidth(p))*.045));
-    float visibility=(1.-smoothstep(43.,153.,d))*(1.-smoothstep(.35,1.7,length(fwidth(p))));
-    float split=(1.-smoothstep(width,width+.009+aa,crack.x))*visibility;
-    float lip=(1.-smoothstep(width+.012,width+.039+aa,crack.x))*visibility;
-    float frost=smoothstep(.41,.72,vein+grain*.23)*(.68+.32*noise(p*2.2));
-    float hair=(1.-smoothstep(.004,.016+min(.016,fwidth(slivers.x)),slivers.x))*smoothstep(.35,.68,slivers.y)*visibility;
-    vec3 slate=mix(vec3(.047,.19,.25),vec3(.34,.64,.74),smoothstep(.12,.70,grain+crack.y*.20));
-    slate=mix(slate,vec3(.83,.91,.93),frost);
-    float rimLight=pow(1.-max(dot(N,V),0.),4.);
-    c=slate*(.67+.31*diff)+skyBase(reflect(-V,N))*(.06+.22*rimLight);
-    c=mix(c,vec3(.64,.86,.91),hair*.51);
-    c=mix(c,vec3(.74,.91,.94),lip*(.39+.42*diff));
-    c=mix(c,mix(vec3(.07,.26,.36),vec3(.009,.039,.068),stress),split*(.61+.36*stress));
+    float stress=clamp(uWeather.z*(uSound.x*.04+uImpact.x*(.44+1.07*exp(-abs(ring)*.092))),0.,1.);
+    float weakness=smoothstep(.13,.67,grain*.66+crack.y*.58);
+    float spread=stress*(.55+.45*weakness);
+    float pixel=length(fwidth(p)),visibility=(1.-smoothstep(49.,158.,d))*(1.-smoothstep(.43,2.,pixel));
+    float aa=clamp(fwidth(crack.x),.0018,.031);
+    float rimWidth=.004+.063*spread;
+    float fracture=(1.-smoothstep(rimWidth,rimWidth+aa,crack.x))*visibility;
+    float cloud=(1.-smoothstep(.004,.104+.055*spread,buried.x))*visibility;
+    float hair=(1.-smoothstep(.002,.011+min(.017,fwidth(slivers.x)),slivers.x))*smoothstep(.28,.69,slivers.y)*visibility;
+    float mottles=fbm(p*.19+parallax*.12);
+    c=mix(vec3(.010,.029,.046),vec3(.039,.131,.208),smoothstep(.16,.79,vein*.71+mottles*.37));
+    vec3 reflected=reflect(-V,N);reflected.y=abs(reflected.y);
+    float grazing=pow(1.-max(dot(N,V),0.),4.);
+    float skyBreak=fbm(reflected.xz/(reflected.y+.22)*1.9+11.);
+    c=mix(c,skyBase(reflected)*mix(.30,.62,skyBreak),.037+.66*grazing);
+    c=mix(c,vec3(.35,.56,.69),hair*(.17+.16*spread));
+    c=mix(c,vec3(.26,.51,.67),cloud*(.29+.42*spread)*(.49+.51*grain));
+    c=mix(c,mix(vec3(.52,.71,.80),vec3(.88,.95,1.),spread),fracture*(.48+.50*spread));
+    float open=(1.-smoothstep(rimWidth*.49,rimWidth*.49+aa,crack.x))*visibility;
+    c=mix(c,vec3(.018,.067,.113),open*smoothstep(.09,.49,spread)*.92);
+    vec2 drift=vec2(p.x*.44+p.y*.19,p.y*.086-p.x*.037);
+    float snow=fbm(drift+warp*.35)*.73+fbm(p*.93)*.27;
+    float powder=smoothstep(.616,.683,snow+.039*smoothstep(45.,145.,d));
+    float grainSnow=mix(.82,noise(p*4.4),1.-smoothstep(.10,.45,pixel));
+    c=mix(c,mix(vec3(.49,.62,.72),vec3(.90,.95,.98),grainSnow),powder*.94);
   }else if(uKind==2){
     float valley=fbm(p*.052),grain=fbm(p*vec2(.66,2.4));
     c=mix(vec3(.066,.133,.038),vec3(.33,.43,.15),clamp(valley*.74+grain*.53,0.,1.));

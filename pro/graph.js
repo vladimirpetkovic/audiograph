@@ -293,7 +293,7 @@ export const TYPES = {
     lineStyle:LINE_STYLE(),cellShape:CELL_SHAPE('Returns as'),labels:G('Look',bool('Labels',true)),hud:G('Look',bool('HUD',true)),color:G('Look',color('Color','#ffffff')),...COMP_PROPS}},
   waveform2d:ENGINE('waveforms','Waveform 2D','Flat audio-reactive line patterns.',{mode:pick('Waveform','circle',MODES.waveform2d.map(m=>m[0]),{labels:MODES.waveform2d}),...STYLE_PROPS},{},'2D'),
   ocean:LANDSCAPE('Ocean','Bass builds uneven swells and kicks send crests across the water.',{seed:53,height:6,pitch:-8,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
-  iceField:LANDSCAPE('Ice Field','Transients open fractures across a glacial sheet.',{seed:81,height:6.5,pitch:-13,sunHeading:25,sunHeight:22,haze:44,clouds:64}),
+  iceField:LANDSCAPE('Ice Field','Musical hits open pale fractures in dark lake ice.',{seed:81,height:4.8,pitch:-17,sunHeading:25,sunHeight:28,haze:28,clouds:64}),
   grassField:LANDSCAPE('Grass Field','Musical hits send gusts through a field of mixed grasses.',{seed:16,height:3.5,pitch:-5,sunHeading:-28,sunHeight:16,haze:25,clouds:33}),
   mountains:LANDSCAPE('Mountains','Bass and transients shift the terrain in passing waves.',{seed:19,height:20,pitch:2,sunHeading:-37,sunHeight:22,haze:34,clouds:43}),
   // 3D Object: every form and primitive (and your OBJ as Model), drawn Normal (solid, lit) or as a Waveform (audio-reactive lines).

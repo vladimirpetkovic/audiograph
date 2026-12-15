@@ -54,6 +54,17 @@ const worlds=['ocean','iceField','grassField','mountains'];
         advanceLandscape(motion,p,silent,0,motion.time,kind);
         const paused=JSON.stringify(motion)===saved;
         const sky=(w*14+Math.floor(w/2))*4;
+        let ice;
+        if(type==='iceField'){
+          let clear=0,pale=0,total=0;
+          for(let i=w*210*4;i<a.length;i+=4){
+            const [r,g,b]=[a[i],a[i+1],a[i+2]];
+            if(r<50&&g<85&&b>g+5)clear++;
+            if(r>100&&b>g&&g>r+9)pale++;
+            total++;
+          }
+          ice={clear:clear/total,pale:pale/total};
+        }
         let kick;
         {
           const settled={},struck={},bass={bands:{bass:.44,mids:.48,high:.35},beat:0};
@@ -80,7 +91,7 @@ const worlds=['ocean','iceField','grassField','mountains'];
           }
           kick.after=difference(render(settled),render(struck));
         }
-        return {sound:difference(a,b),skyStable:a.slice(sky-24,sky+24).every((v,i)=>v===b[sky-24+i]),view:difference(a,turned),muted:difference(a,muted),paused,kick,shot,loudShot};
+        return {sound:difference(a,b),skyStable:a.slice(sky-24,sky+24).every((v,i)=>v===b[sky-24+i]),view:difference(a,turned),muted:difference(a,muted),paused,kick,ice,shot,loudShot};
       },type);
       const {shot,loudShot,...metrics}=result;
       if(process.env.AUDIOGRAPH_LANDSCAPE_SHOTS){
@@ -92,6 +103,7 @@ const worlds=['ocean','iceField','grassField','mountains'];
       assert(result.view>2&&result.muted===0&&result.paused,`${type}: view, mute or pause failed`);
       assert(result.kick.strength>2&&result.kick.activeTiles>=2,`${type}: a hit must be visible over steady music`);
       assert(result.kick.after<.2,`${type}: the hit should decay`);
+      if(type==='iceField')assert(result.ice.clear>.70&&result.ice.pale>.006&&result.ice.pale<.15,'foreground should read as dark clear ice with sparse pale detail');
       if(type==='ocean'){
         assert(result.kick.calmTiles>=4,'a kick must leave calmer regions in the ocean');
         const clip=await page.evaluate(()=>pro.exportVideo({tone:.3,length:.2,height:540,fps:30}));
