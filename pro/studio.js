@@ -1340,9 +1340,9 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         r.image=canvas;break;}
       case 'plainText':r.image=plainText(n.id,p,input(n,'audio')??SILENT);break;
       case 'ocean':case 'iceField':case 'grassField':case 'mountains':{
-        const {canvas,ctx}=surface(n.id),st=nstate(n.id,()=>({}));
-        advanceLandscape(st,p,input(n,'audio')??projectSignal(),paused?0:dt,time);
-        drawLandscape(ctx,WIDTH,HEIGHT,LANDSCAPES[n.type],p,st,g.view);
+        const {canvas,ctx}=surface(n.id),st=nstate(n.id,()=>({})),kind=LANDSCAPES[n.type];
+        advanceLandscape(st,p,input(n,'audio')??projectSignal(),paused?0:dt,time,kind);
+        drawLandscape(ctx,WIDTH,HEIGHT,kind,p,st,g.view);
         layerView.set(g.id,'landscape');
         const opacity=p.compOpacity/100;
         if(opacity<1){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=`rgba(0,0,0,${opacity})`;ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.globalCompositeOperation='source-over';}

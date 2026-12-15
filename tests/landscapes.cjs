@@ -40,25 +40,57 @@ const worlds=['ocean','iceField','grassField','mountains'];
         const silent={bands:{bass:0,mids:0,high:0},pulse:0},
           force={bands:{...silent.bands},pulse:type==='iceField'?1:0};
         force.bands[({ocean:'bass',iceField:'bass',grassField:'mids',mountains:'bass'})[type]]=1;
-        const render=(st,view,props=p)=>{drawLandscape(ctx,w,h,LANDSCAPES[type],props,st,view);return ctx.getImageData(0,0,w,h).data;};
+        const kind=LANDSCAPES[type];
+        const render=(st,view,props=p)=>{drawLandscape(ctx,w,h,kind,props,st,view);return ctx.getImageData(0,0,w,h).data;};
         const motion={},still={};
-        for(let i=0;i<45;i++){advanceLandscape(motion,p,force,1/60,i/60);advanceLandscape(still,p,silent,1/60,i/60);}
-        const a=render(still),shot=c.toDataURL('image/png'),b=render(motion),turned=render(still,{yaw:31,pit:5,zm:1.3}),muted=render(motion,null,{...p,response:0});
+        for(let i=0;i<45;i++){advanceLandscape(motion,p,force,1/60,i/60,kind);advanceLandscape(still,p,silent,1/60,i/60,kind);}
+        const a=render(still),shot=c.toDataURL('image/png'),b=render(motion),loudShot=c.toDataURL('image/png'),
+          turned=render(still,{yaw:31,pit:5,zm:1.3}),muted=render(motion,null,{...p,response:0});
         const difference=(x,y,top=0,bottom=h)=>{
           let total=0;for(let i=top*w*4;i<bottom*w*4;i+=4)for(let j=0;j<3;j++)total+=Math.abs(x[i+j]-y[i+j]);
           return total/(w*(bottom-top)*3);
         };
         const saved=JSON.stringify(motion);
-        advanceLandscape(motion,p,silent,0,motion.time);
+        advanceLandscape(motion,p,silent,0,motion.time,kind);
+        const paused=JSON.stringify(motion)===saved;
         const sky=(w*14+Math.floor(w/2))*4;
-        return {sound:difference(a,b),skyStable:a.slice(sky-24,sky+24).every((v,i)=>v===b[sky-24+i]),view:difference(a,turned),muted:difference(a,muted),paused:JSON.stringify(motion)===saved,shot};
+        let kick;
+        if(type==='ocean'){
+          const settled={},struck={},bass={bands:{...silent.bands,bass:.44},beat:0};
+          for(let i=0;i<390;i++){
+            advanceLandscape(settled,p,bass,1/60,i/60,kind);
+            advanceLandscape(struck,p,i>=180?{...bass,beat:1,pulse:i===180?1:0}:bass,1/60,i/60,kind);
+            if(i===208){
+              const base=render(settled),hit=render(struck),tiles=[];
+              for(let y=150;y<350;y+=40)for(let x=0;x<w;x+=80){
+                let diff=0;
+                for(let row=y;row<y+40;row++)for(let col=x;col<x+80;col++){
+                  const j=(row*w+col)*4;
+                  for(let k=0;k<3;k++)diff+=Math.abs(base[j+k]-hit[j+k]);
+                }
+                tiles.push(diff/(80*40*3));
+              }
+              kick={strength:difference(base,hit),calmTiles:tiles.filter(v=>v<1).length,activeTiles:tiles.filter(v=>v>12).length};
+            }
+          }
+          kick.after=difference(render(settled),render(struck));
+        }
+        return {sound:difference(a,b),skyStable:a.slice(sky-24,sky+24).every((v,i)=>v===b[sky-24+i]),view:difference(a,turned),muted:difference(a,muted),paused,kick,shot,loudShot};
       },type);
-      const {shot,...metrics}=result;
-      if(process.env.AUDIOGRAPH_LANDSCAPE_SHOTS)fs.writeFileSync(path.join(process.env.AUDIOGRAPH_LANDSCAPE_SHOTS,`${type}.png`),Buffer.from(shot.split(',')[1],'base64'));
+      const {shot,loudShot,...metrics}=result;
+      if(process.env.AUDIOGRAPH_LANDSCAPE_SHOTS){
+        for(const [suffix,image] of [['',shot],['-loud',loudShot]])fs.writeFileSync(path.join(process.env.AUDIOGRAPH_LANDSCAPE_SHOTS,`${type}${suffix}.png`),Buffer.from(image.split(',')[1],'base64'));
+      }
       console.log(type,metrics);
       assert(result.sound>.15,`${type}: the environment must change with sound`);
       assert(result.skyStable,`${type}: sound must not pulse the sky`);
       assert(result.view>2&&result.muted===0&&result.paused,`${type}: view, mute or pause failed`);
+      if(type==='ocean'){
+        assert(result.kick.strength>2&&result.kick.calmTiles>=4&&result.kick.activeTiles>=2,'a kick must produce a strong but localized wave set at steady bass');
+        assert.equal(result.kick.after,0,'the set should travel away and fade after the kick');
+        const clip=await page.evaluate(()=>pro.exportVideo({tone:.3,length:.2,height:540,fps:30}));
+        assert(clip.bytes>1000&&clip.frames===6,'offline export must encode the audio-reactive ocean');
+      }
       assert.deepEqual(await page.evaluate(()=>{pro.draw();return pro.stats().errors;}),[]);
     }
 

@@ -1,12 +1,15 @@
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 const RAD=Math.PI/180;
 export const LANDSCAPES={ocean:0,iceField:1,grassField:2,mountains:3};
+const SWELL_COUNT=4,SWELL_LIFE=2.6;
 
-export function advanceLandscape(state,p,signal,dt,time){
+export function advanceLandscape(state,p,signal,dt,time,kind){
   const b=signal.bands,values=[b.bass,b.mids,b.high,signal.pulse||0];
+  const ocean=kind===LANDSCAPES.ocean;
   if(!state.audio||time<state.time){
-    state.audio=[0,0,0,0];state.phase=0;
+    state.audio=[0,0,0,0];state.phase=0;delete state.ocean;
   }
+  if(ocean)state.ocean??={floor:0,count:0,beat:signal.beat,hit:-Infinity,sets:[]};
   state.time=time;
   if(dt>0){
     const tau=.045+(p.smooth/100)**2*.75;
@@ -15,6 +18,20 @@ export function advanceLandscape(state,p,signal,dt,time){
       state.audio[i]+=(clamp(value,0,1)-x)*(1-Math.exp(-dt*rate/tau));
     });
     state.phase+=dt*p.speed/100;
+    if(ocean){
+      const o=state.ocean,bass=clamp(b.bass,0,1),rise=bass-o.floor;
+      const beat=signal.beat!==o.beat&&values[3]>.2&&bass>.08;
+      const onset=rise>Math.max(.075,o.floor*.20)&&bass>.13;
+      o.beat=signal.beat;
+      o.floor+=rise*(1-Math.exp(-dt/(rise>0?.23:.56)));
+      o.sets=o.sets.filter(set=>state.phase-set.start<SWELL_LIFE);
+      if(p.speed>0&&time-o.hit>.36&&(beat||onset)){
+        const i=o.count++,lane=((p.seed*.137+i*.618034)%1-.5)*32;
+        o.hit=time;
+        o.sets.push({start:state.phase,x:lane,strength:.68+.85*bass+.62*clamp(rise*3,0,1),angle:lane*.019});
+        if(o.sets.length>SWELL_COUNT)o.sets.shift();
+      }
+    }
   }
   return state;
 }
@@ -24,6 +41,7 @@ precision highp float;
 precision highp int;
 uniform int uKind;
 uniform vec4 uSound;
+uniform vec4 uSwell[${SWELL_COUNT}]; // age, lane, amplitude, angle
 uniform vec4 uWeather; // haze, clouds, motion, seed
 uniform float uTime;
 uniform vec3 uEye,uRight,uUp,uForward,uSun;
@@ -46,19 +64,34 @@ float fbm(vec2 p){
   for(int i=0;i<4;i++){v+=a*noise(p);p=turn*p*2.04+12.7;a*=.48;}
   return v;
 }
-float ocean(vec2 p){
-  float t=uTime,energy=uWeather.z*(.73+.85*uSound.x);
-  return energy*(.80*sin(dot(p,vec2(.078,.138))-t*1.25)
-    +.40*sin(dot(p,vec2(-.153,.215))-t*1.73)
-    +(.18+.12*uSound.y)*sin(dot(p,vec2(.26,.32))-t*2.33)
-    +.079*sin(dot(p,vec2(-.51,.47))-t*2.93));
+vec3 swell(vec2 p,vec2 k,float phase,float height){
+  float a=dot(p,k)-phase,s=cos(a);
+  return height*vec3(s+.19*cos(2.*a),-k*(sin(a)+.38*sin(2.*a)));
 }
-vec2 oceanSlope(vec2 p){
-  float t=uTime;
-  vec2 a=vec2(.078,.138),b=vec2(-.153,.215),c=vec2(.26,.32),d=vec2(-.51,.47);
-  return uWeather.z*(.73+.85*uSound.x)*(.80*a*cos(dot(p,a)-t*1.25)
-    +.40*b*cos(dot(p,b)-t*1.73)+(.18+.12*uSound.y)*c*cos(dot(p,c)-t*2.33)
-    +.079*d*cos(dot(p,d)-t*2.93));
+vec3 ocean(vec2 p){
+  float t=uTime,seed=fract(uWeather.w*.017)*6.28;
+  float band=dot(p,vec2(.111,-.049))+t*.23+seed;
+  float lens=.5+.5*cos(band);
+  float group=.23+.77*lens*lens;
+  vec3 wave=swell(p,vec2(.094,.31),t*2.6+seed,.34)
+    +swell(p,vec2(-.176,.199),t*1.45,.25)
+    +swell(p,vec2(.26,.48),t*3.35,.097+.08*uSound.y);
+  vec3 deep=swell(p,vec2(.059,.238),t*2.02+seed,.43+2.2*pow(uSound.x,1.22));
+  wave+=vec3(group*deep.x,group*deep.yz-.77*lens*sin(band)*vec2(.111,-.049)*deep.x);
+  // Wake packets travel through the swell and die out without changing the base water level.
+  for(int i=0;i<${SWELL_COUNT};i++){
+    vec4 s=uSwell[i];
+    if(s.z<=0.)continue;
+    vec2 across=vec2(cos(s.w),-sin(s.w)),along=across.yx*vec2(-1.,1.);
+    vec2 d=p-vec2(s.y,-26.),local=vec2(dot(d,across),dot(d,along)-s.x*12.);
+    vec2 q=local*vec2(.072,.111);
+    float fade=smoothstep(0.,.14,s.x)*(1.-smoothstep(1.05,${SWELL_LIFE},s.x));
+    float gain=exp(-dot(q,q))*fade*s.z;
+    vec3 crest=swell(vec2(local.x,local.y-.014*local.x*local.x),vec2(0.,.43),0.,1.);
+    vec2 alongSlope=along-.028*local.x*across;
+    wave+=gain*vec3(crest.x,crest.z*alongSlope-2.*crest.x*(q.x*.072*across+q.y*.111*along));
+  }
+  return uWeather.z*wave;
 }
 float meadow(vec2 p){
   return 1.65*sin(p.x*.056+p.y*.017)*cos(p.y*.053)
@@ -75,7 +108,6 @@ float mountain(vec2 p){
     +16.*pow(strata,1.7))*(1.+shift*.21*sin(p.x*.018-p.y*.015+t));
 }
 float terrain(vec2 p){
-  if(uKind==0)return ocean(p);
   if(uKind==1)return .15*sin(p.y*.23+p.x*.14)+.36*(noise(p*.079)-.5);
   if(uKind==2)return meadow(p);
   return mountain(p);
@@ -125,18 +157,20 @@ const LAND_V=`#version 300 es
 ${COMMON}
 layout(location=0)in vec2 aPosition;
 out vec3 vWorld;
-out vec2 vMountainSlope;
+out vec2 vSlope;
 void main(){
-  vWorld=vec3(aPosition.x,terrain(aPosition),aPosition.y);
+  vec3 water=uKind==0?ocean(aPosition):vec3(terrain(aPosition),0.,0.);
+  vWorld=vec3(aPosition.x,water.x,aPosition.y);
+  vSlope=water.yz;
   if(uKind==3){
     float stepSize=max(1.1,length(aPosition)*.038);
-    vMountainSlope=(vec2(mountain(aPosition+vec2(stepSize,0)),mountain(aPosition+vec2(0,stepSize)))-vWorld.y)/stepSize;
-  }else vMountainSlope=vec2(0);
+    vSlope=(vec2(mountain(aPosition+vec2(stepSize,0)),mountain(aPosition+vec2(0,stepSize)))-vWorld.y)/stepSize;
+  }
   gl_Position=project(vWorld);
 }`;
 const LAND_F=`#version 300 es
 ${COMMON}
-in vec3 vWorld;in vec2 vMountainSlope;out vec4 outColor;
+in vec3 vWorld;in vec2 vSlope;out vec4 outColor;
 
 vec2 iceCracks(vec2 p){
   vec2 base=floor(p),f=fract(p),near=vec2(0),site=vec2(0);
@@ -157,22 +191,22 @@ void main(){
   vec2 p=vWorld.xz;
   vec3 delta=vWorld-uEye,V=normalize(-delta),N=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
   if(N.y<0.)N=-N;
-  if(uKind==3)N=normalize(mix(N,normalize(vec3(-vMountainSlope.x,1.,-vMountainSlope.y)),.76));
+  if(uKind==3)N=normalize(mix(N,normalize(vec3(-vSlope.x,1.,-vSlope.y)),.76));
   float d=length(delta),diff=max(0.,dot(N,uSun)),detail=1.-smoothstep(70.,210.,d);
   vec3 c;
   if(uKind==0){
     float q=noise(p*.22+uTime*.11);
     float a=dot(p,vec2(2.41,1.19))-uTime*2.2+q*4.,b=dot(p,vec2(-1.1,3.1))+uTime*1.95-q*3.;
     vec2 ripple=(vec2(2.41,1.19)*cos(a)+vec2(-1.1,3.1)*cos(b))*.020*detail*(.8+uSound.y*.7);
-    vec2 slope=mix(oceanSlope(p),-N.xz/max(.1,N.y),smoothstep(65.,170.,d))+ripple;
+    vec2 slope=mix(vSlope,-N.xz/max(.1,N.y),smoothstep(65.,170.,d))+ripple;
     N=normalize(vec3(-slope.x,1.,-slope.y));
     float f=.045+.90*pow(1.-max(dot(N,V),0.),3.8),glint=max(0.,dot(reflect(-uSun,N),V));
     vec3 refl=reflect(-V,N);refl.y=abs(refl.y);
     vec3 sea=mix(vec3(.025,.14,.19),vec3(.084,.38,.42),clamp(vWorld.y*.34+.44,0.,1.));
     c=mix(sea,sky(refl)*vec3(.91,.96,1.),f);
     c+=vec3(1.,.77,.47)*(.16*pow(glint,18.)+.68*pow(glint,150.));
-    float crest=vWorld.y/max(.45,uWeather.z*(.73+.85*uSound.x)),fleck=noise(p*.94+vec2(0.,uTime*.21));
-    float foam=smoothstep(.77,.99,crest+(uSound.z*.28)+fleck*.31)*smoothstep(.36,.63,fleck);
+    float crest=vWorld.y,fleck=noise(p*.94+vec2(0.,uTime*.21));
+    float foam=smoothstep(.85,1.48,crest+(uSound.z*.32)+fleck*.32)*smoothstep(.30,.65,fleck);
     c=mix(c,vec3(.76,.91,.90),foam*detail*.83);
   }else if(uKind==1){
     float grain=fbm(p*.22),vein=fbm(p*.071+12.);
@@ -243,7 +277,7 @@ function program(gl,vertex,fragment){
   gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);
   if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
   const names=['Kind','Time','Sound','Weather','Eye','Right','Up','Forward','Sun','Lens'];
-  return {p,u:Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(p,'u'+k)]))};
+  return {p,swell:gl.getUniformLocation(p,'uSwell[0]'),u:Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(p,'u'+k)]))};
 }
 
 function mesh(gl,mountainMesh=false){
@@ -303,6 +337,11 @@ export function drawLandscape(ctx,w,h,kind,p,state,view){
   gl.disable(gl.DEPTH_TEST);use(sky);gl.drawArrays(gl.TRIANGLES,0,3);
   const grid=kind===3?mountainMesh:mesh;
   gl.enable(gl.DEPTH_TEST);use(land);gl.bindVertexArray(grid.vao);
+  if(kind===LANDSCAPES.ocean){
+    const sets=new Float32Array(SWELL_COUNT*4);
+    state.ocean?.sets.forEach(({start,x,strength,angle},i)=>sets.set([state.phase-start,x,strength*p.response/100,angle],i*4));
+    gl.uniform4fv(land.swell,sets);
+  }
   gl.drawElements(gl.TRIANGLES,grid.count,gl.UNSIGNED_SHORT,0);
   gl.bindVertexArray(null);
   if(kind===2){use(grass);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,5,192*192);}

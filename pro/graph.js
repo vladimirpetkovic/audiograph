@@ -292,7 +292,7 @@ export const TYPES = {
     contacts:G('Form',n('Contacts',6,0,20,1)),range:G('Form',n('Range',40,5,200,1,{unit:'NM'})),rings:G('Form',n('Rings',4,2,8,1)),size:G('Form',n('Size',80,10,100,1,{unit:'%'})),
     lineStyle:LINE_STYLE(),cellShape:CELL_SHAPE('Returns as'),labels:G('Look',bool('Labels',true)),hud:G('Look',bool('HUD',true)),color:G('Look',color('Color','#ffffff')),...COMP_PROPS}},
   waveform2d:ENGINE('waveforms','Waveform 2D','Flat audio-reactive line patterns.',{mode:pick('Waveform','circle',MODES.waveform2d.map(m=>m[0]),{labels:MODES.waveform2d}),...STYLE_PROPS},{},'2D'),
-  ocean:LANDSCAPE('Ocean','Bass-driven swells, midrange chop and high-frequency foam.',{seed:53,height:6,pitch:-8,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
+  ocean:LANDSCAPE('Ocean','Bass builds uneven swells and kicks send crests across the water.',{seed:53,height:6,pitch:-8,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
   iceField:LANDSCAPE('Ice Field','Transients open fractures across a glacial sheet.',{seed:81,height:6.5,pitch:-13,sunHeading:25,sunHeight:22,haze:44,clouds:64}),
   grassField:LANDSCAPE('Grass Field','Midrange energy sends gusts through individual grass blades.',{seed:16,height:3.2,pitch:-4,sunHeading:-28,sunHeight:16,haze:27,clouds:31}),
   mountains:LANDSCAPE('Mountains','Low frequencies slowly shift layered mountain ridges.',{seed:19,height:19,pitch:0,sunHeading:-37,sunHeight:22,haze:31,clouds:37}),
