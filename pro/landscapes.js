@@ -97,11 +97,14 @@ vec3 ocean(vec2 p){
   float band=dot(p,vec2(.111,-.049))+t*.23+seed;
   float lens=.5+.5*cos(band);
   float group=.23+.77*lens*lens;
+  // Fade the short displacements before the outer grid can no longer resolve them.
+  float radius=max(abs(p.x),abs(p.y)),chop=1.-smoothstep(84.,235.,radius);
+  float swellDetail=1.-smoothstep(158.,410.,radius);
   vec3 wave=swell(p,vec2(.094,.31),t*2.6+seed,.34)
     +swell(p,vec2(-.176,.199),t*1.45,.25)
     +swell(p,vec2(.26,.48),t*3.35,.097+.08*uSound.y);
   vec3 deep=swell(p,vec2(.059,.238),t*2.02+seed,.43+2.2*pow(uSound.x,1.22));
-  wave+=vec3(group*deep.x,group*deep.yz-.77*lens*sin(band)*vec2(.111,-.049)*deep.x);
+  wave=chop*wave+swellDetail*vec3(group*deep.x,group*deep.yz-.77*lens*sin(band)*vec2(.111,-.049)*deep.x);
   // Wake packets travel through the swell and die out without changing the base water level.
   for(int i=0;i<${SWELL_COUNT};i++){
     vec4 s=uSwell[i];
@@ -233,6 +236,10 @@ vec2 iceCracks(vec2 p){
   }
   return vec2(edge,hash2(base+site).x);
 }
+vec2 rippleSlope(vec2 k,float phase,float amplitude){
+  float resolved=1.-smoothstep(.38,2.15,fwidth(phase));
+  return k*(cos(phase)*amplitude*resolved);
+}
 void main(){
   vec2 p=vWorld.xz;
   vec3 delta=vWorld-uEye,V=normalize(-delta),N=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
@@ -241,11 +248,14 @@ void main(){
   float d=length(delta),diff=max(0.,dot(N,uSun)),detail=1.-smoothstep(70.,210.,d);
   vec3 c;
   if(uKind==0){
-    float q=noise(p*.25+uTime*.17),fine=1.-smoothstep(.13,.50,length(fwidth(p)));
-    vec2 k=vec2(2.41,1.19),l=vec2(-1.1,3.1);
-    float a=dot(p,k)-uTime*2.2+q*6.,b=dot(p,l)+uTime*1.95-q*4.;
-    vec2 ripple=((k*cos(a)+l*cos(b))*.015+(vec2(1.8,3.2)*cos(a*2.32+b*.63)+vec2(-3.4,2.1)*cos(b*2.65-a*.5))*.009*fine)*detail*(.8+uSound.y*.57);
-    vec2 slope=mix(vSlope,-N.xz/max(.1,N.y),smoothstep(65.,170.,d))+ripple;
+    float t=uTime,q=noise(p*.26+t*.12),r=noise(p*.41+vec2(5.7,-t*.13));
+    vec2 k=vec2(1.43,1.97),l=vec2(-1.93,1.54),m=vec2(2.78,.82),s=vec2(.52,4.12);
+    vec2 ripple=rippleSlope(k,dot(p,k)-t*2.35+q*4.4,.013)
+      +rippleSlope(l,dot(p,l)-t*1.91+r*4.6,.010)
+      +rippleSlope(m,dot(p,m)-t*2.71+(q-r)*3.9,.008)
+      +rippleSlope(s,dot(p,s)-t*3.08+r*4.3,.004);
+    // Shade from the smooth wave gradient, not the normal of the rasterized triangle.
+    vec2 slope=vSlope+ripple*detail*(.68+uSound.y*.48)*uWeather.z;
     N=normalize(vec3(-slope.x,1.,-slope.y));
     float f=.045+.90*pow(1.-max(dot(N,V),0.),3.8),glint=max(0.,dot(reflect(-uSun,N),V));
     vec3 refl=reflect(-V,N);refl.y=abs(refl.y);
@@ -255,7 +265,7 @@ void main(){
     vec2 reflectionUV=refl.xz/(refl.y+.16)*1.45+vec2(uTime*.022,-uTime*.008);
     float reflectedCloud=smoothstep(.65-uWeather.y*.35,.83-uWeather.y*.35,fbm(reflectionUV))*uWeather.y;
     c=mix(sea,mix(reflection,vec3(.63,.69,.72),reflectedCloud)*vec3(.88,.97,1.),f);
-    c+=vec3(1.,.77,.47)*(.16*pow(glint,18.)+.68*pow(glint,150.));
+    c+=vec3(1.,.77,.47)*(.18*pow(glint,21.)+.48*pow(glint,94.));
     float crest=vWorld.y,foamPatch=noise(p*.31+vec2(0.,uTime*.24));
     float foam=smoothstep(.93,1.68,crest+(uSound.z*.24)+foamPatch*.48)*smoothstep(.20,.70,foamPatch);
     if(foam*detail>.012){
@@ -359,11 +369,14 @@ function program(gl,vertex,fragment){
   return {p,swell:gl.getUniformLocation(p,'uSwell[0]'),u:Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(p,'u'+k)]))};
 }
 
-function mesh(gl,mountainMesh=false){
+function mesh(gl,kind){
   const axis=[];
-  for(let i=-112;i<=112;i++){
+  const ocean=kind===LANDSCAPES.ocean,half=ocean?160:112;
+  for(let i=-half;i<=half;i++){
     const j=Math.abs(i);
-    const distance=mountainMesh
+    const distance=ocean
+      ?j<=100?j*.40:40+.49*(Math.exp((j-100)*.12)-1)
+      :kind===LANDSCAPES.mountains
       ?j<=92?j*1.55:142.6+10*(Math.exp((j-92)*.205)-1)
       :j<=64?j*.56:35.84+2.2*(Math.exp((j-64)*.128)-1);
     axis.push(Math.sign(i)*distance);
@@ -377,8 +390,9 @@ function mesh(gl,mountainMesh=false){
   const vao=gl.createVertexArray();gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(coords),gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
-  gl.bindVertexArray(null);return {vao,count:indices.length};
+  const IndexArray=ocean?Uint32Array:Uint16Array;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new IndexArray(indices),gl.STATIC_DRAW);
+  gl.bindVertexArray(null);return {vao,count:indices.length,type:ocean?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT};
 }
 
 let renderer;
@@ -388,11 +402,12 @@ function createRenderer(){
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();});
   canvas.addEventListener('webglcontextrestored',()=>{if(renderer?.gl===gl)renderer=null;});
   try{
-    return {gl,canvas,sky:program(gl,SKY_V,SKY_F),land:program(gl,LAND_V,LAND_F),grass:program(gl,GRASS_V,GRASS_F),mesh:mesh(gl),mountainMesh:mesh(gl,true)};
+    return {gl,canvas,sky:program(gl,SKY_V,SKY_F),land:program(gl,LAND_V,LAND_F),grass:program(gl,GRASS_V,GRASS_F),
+      mesh:mesh(gl),mountainMesh:mesh(gl,LANDSCAPES.mountains),oceanMesh:null};
   }catch(error){throw Error('Environment renderer: '+error.message);}
 }
 export function drawLandscape(ctx,w,h,kind,p,state,view){
-  const {gl,canvas,sky,land,grass,mesh,mountainMesh}=renderer??=createRenderer();
+  const {gl,canvas,sky,land,grass}=renderer??=createRenderer();
   if(gl.isContextLost())throw Error('Environment graphics context lost');
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   gl.viewport(0,0,w,h);gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -415,14 +430,15 @@ export function drawLandscape(ctx,w,h,kind,p,state,view){
     gl.uniform3fv(u.Forward,forward);gl.uniform3fv(u.Sun,sun);gl.uniform2f(u.Lens,lens*w/h,lens);
   };
   gl.disable(gl.DEPTH_TEST);use(sky);gl.drawArrays(gl.TRIANGLES,0,3);
-  const grid=kind===3?mountainMesh:mesh;
+  const grid=kind===LANDSCAPES.ocean?(renderer.oceanMesh??=mesh(gl,kind))
+    :kind===LANDSCAPES.mountains?renderer.mountainMesh:renderer.mesh;
   gl.enable(gl.DEPTH_TEST);use(land);gl.bindVertexArray(grid.vao);
   if(kind===LANDSCAPES.ocean){
     const sets=new Float32Array(SWELL_COUNT*4);
     state.ocean?.sets.forEach(({start,x,strength,angle},i)=>sets.set([state.phase-start,x,strength*p.response/100,angle],i*4));
     gl.uniform4fv(land.swell,sets);
   }
-  gl.drawElements(gl.TRIANGLES,grid.count,gl.UNSIGNED_SHORT,0);
+  gl.drawElements(gl.TRIANGLES,grid.count,grid.type,0);
   gl.bindVertexArray(null);
   if(kind===LANDSCAPES.grassField){
     use(grass);
