@@ -11,6 +11,7 @@ import {cleanControlAuto,FOCAL_LENGTHS} from './knob-auto.js';
 import {validateEnvironment} from './environment.js';
 import {CAMERA_MOTIONS} from './camera.js';
 import {withMaterials} from './model-materials.js';
+import {cleanDepth} from './depth.js';
 export const MODES = {
   waveform2d: [['linear','Linear'],['circle','Circle'],['concentric','Concentric'],['spiral','Spiral'],['phyllotaxis','Phyllotaxis'],['fractal','Fractal'],['growth','Growth'],['sacred','Sacred'],['water','Water'],['graph','Graph'],['lissajous','Harmonic'],['scatter','Scatter'],['sine','Sine'],['custom','Math']],
   waveform3d: [['sphere','Sphere'],['cube','Cube'],['torus','Torus'],['cylinder','Cylinder'],['cone','Cone'],['ico','Icosphere'],['pyramid','Pyramid'],['frame','Frame'],['knot','Knot'],['tetrahedron','Tetrahedron'],['dna','DNA'],['terrain','Terrain'],['text3d','3D text'],['model','3D model']],
@@ -1161,6 +1162,7 @@ function cleanSceneSettings(s){
     }
   }
   const knobAuto=cleanControlAuto(s.knobAuto);if(knobAuto.length)out.knobAuto=knobAuto;
+  if(s.depth!==undefined)out.depth=cleanDepth(s.depth);
   return out;
 }
 // Loaded files, by slot: {main|emit: {key, name}}; the key finds the file in this browser's media store or a bundle.

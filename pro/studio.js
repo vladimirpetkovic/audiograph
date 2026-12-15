@@ -41,6 +41,8 @@ import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';
 import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js';
 import {createTour,startScene} from './tour.js';
+import {DepthInput} from './depth-panel.js';
+import {depthKey} from './depth.js';
 
 const $=id=>document.getElementById(id),el=ui.el;
 const catOf=type=>CATEGORIES.find(c=>c.id===TYPES[type].category);
@@ -129,6 +131,8 @@ const graph=()=>state.layers.find(g=>g.id===active)||state.layers[0];
 const findNode=id=>{for(const g of state.layers){const n=g.nodes.find(n=>n.id===id);if(n)return n;}};
 function message(text,error=false,source='action'){statusSource=source;$('status').textContent=text;$('status').classList.toggle('error',error);}
 function attempt(fn){try{return fn();}catch(error){message(error.message,true);return false;}}
+const depthInput=new DepthInput({getSettings:()=>state.settings.depth,
+  edit:(depth,label)=>edit(p=>{p.settings.depth=depth;},label),message});
 
 // ---------- project state ----------
 function reconcile(){
@@ -1857,7 +1861,9 @@ function drawFrame(time,dt){
   if(previewImg){previewCtx.globalAlpha=1;previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.drawImage(shadeScene('__nodePreview',previewImg,state.settings.lighting,rigidChanged),0,0,WIDTH,HEIGHT);}
   else if(mapped)mapping.render(previewCtx,remoteDim(map3d.driftMapping(state.mapping,autoClock,mapAutoValues)),(src,sf)=>src==='ai'?aiTexOf(sf):src==='all'?program:mappingLayerImages.get(state.layers[src-1]?.id)||null,WIDTH,HEIGHT,time,{bands:A.bands,pulse:A.beatPulse,beat:clockBeat(time),bpm:clock.bpm,song:clock.source==='song'?songNow:null,cam:camMapFrame(),tagShow:tagMode?mapSel:null,res:exporting?1:mapLoad.res});
   dissolveDraw(paused?0:dt);
-  blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
+  depthInput.output(previewCtx,WIDTH,HEIGHT,{offline:exporting,projectors:state.mapping?.projectors?.count??1});
+  if(paused&&depthInput.active())blackout.level=blackout.on?1:0;
+  else blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
   if(blackout.level>0){previewCtx.globalAlpha=Math.min(1,blackout.level*1.02);previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.globalAlpha=1;}
   frame++;
   if(objectGizmo.tool&&!mapMode)renderOverlay();
@@ -2009,11 +2015,11 @@ function loop(now,fromOutput){
   if(frame%60===59)releaseCameraIfUnused();
   const fps=frameCap(),period=1000/fps;
   if(!lastTime||fps!==lastFrameCap){nextDrawAt=lastTime?Math.max(lastTime+period,now):now;lastFrameCap=fps;}
-  if(!pageHidden&&!paused&&!exporting&&!document.body.classList.contains('splash-on')&&now>=nextDrawAt-1){
+  if(!pageHidden&&(!paused||depthInput.active())&&!exporting&&!document.body.classList.contains('splash-on')&&now>=nextDrawAt-1){
     const dt=lastTime?Math.min(.1,(now-lastTime)/1000):1/fps;
-    if(lastTime)mapLoadStep((now-lastTime)/1000);elapsed+=dt;lastTime=now;
+    if(lastTime)mapLoadStep((now-lastTime)/1000);if(!paused)elapsed+=dt;lastTime=now;
     nextDrawAt=Math.max(nextDrawAt+period,now+period/2);
-    const t0=performance.now();try{draw(elapsed,dt);}catch(e){message(e.message,true,'render');}sensors.frameTiming(performance.now()-t0,dt);
+    const t0=performance.now();try{draw(elapsed,paused?0:dt);}catch(e){message(e.message,true,'render');}sensors.frameTiming(performance.now()-t0,dt);
   }
   if(!fromOutput)requestAnimationFrame(loop);
 }
@@ -3377,6 +3383,7 @@ async function seekVideos(t){
     const done=()=>{clearTimeout(k);v.removeEventListener('seeked',done);r();},k=setTimeout(done,1500);v.addEventListener('seeked',done);v.currentTime=to;})));
 }
 async function exportVideo(cfg,{file=null,onProgress=()=>{}}={}){
+  if(depthInput.settings().enabled||depthInput.calibrating)throw Error('Turn off live depth for offline export; use live recording to capture projection');
   if(!exportSupported())throw Error('Video export needs WebCodecs: use Chrome, Edge or Safari 17+');
   if(recorder)throw Error('Stop recording first');
   if(exporting)throw Error('An export is already running');
@@ -3836,6 +3843,7 @@ $('output').onclick=()=>{
   message(n>1?`${outWins.length} projector windows open · move each to its projector and double-click for fullscreen`:'Output window open · move it to the projector and double-click for fullscreen');
 };
 addEventListener('pagehide',()=>{for(const w of outWins)if(!w.closed)w.close();});
+addEventListener('pagehide',()=>depthInput.disconnect());
 $('snap').onclick=()=>preview.toBlob(blob=>{if(!blob)return message('Snapshot failed',true);const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`audiograph-pro-${Date.now()}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);message('Snapshot saved');},'image/png');
 $('fullscreen').onclick=toggleFullscreen;
 $('undo').onclick=undo;$('redo').onclick=redo;$('addLayer').onclick=addLayer;
@@ -4239,6 +4247,7 @@ function renderMapSections(root){
   const m=curMap(),s=selSurface();
   // Scene: mapping switches, the layers it draws from, and the surfaces.
   const scene=mapCat(root,'scene'),out=sub(scene,'Output');
+  depthInput.panel(out,{width:WIDTH,height:HEIGHT,projectors:m.projectors?.count??1});
   out.append(ui.field('Mapping',ui.toggle({value:m.on,labels:['On','Off'],property:'mapOn',onChange:v=>mapEdit(x=>{x.on=v;if(v&&!x.surfaces.length){x.surfaces=mapping.PRESETS['Single screen']();mapSel=x.surfaces[0].id;}},v?'Mapping on':'Mapping off')})));
   out.append(ui.field('Test card',ui.toggle({value:m.test,labels:['Show','Hide'],property:'mapTest',onChange:v=>mapEdit(x=>{x.test=v;if(v&&!x.surfaces.length){x.surfaces=mapping.PRESETS['Single screen']();mapSel=x.surfaces[0].id;}},v?'Test card on':'Test card off')})));
   {const P=m.projectors||{count:1,overlap:.15,gamma:2.2},setP=(k,v,label)=>mapEdit(x=>{x.projectors={...(x.projectors||{count:1,overlap:.15,gamma:2.2}),[k]:v};},label);
@@ -5168,6 +5177,14 @@ $('tourButton').onclick=()=>mapMenu($('tourButton'),'Tutorials',[
   {label:'First Mile',property:'tourFirst',run:()=>tour.start()},
   ...SPLASH_ITEMS.filter(([id])=>SPLASH_GUIDES[id]).map(([id])=>({label:SPLASH_GUIDES[id].title,property:GUIDE_PROPS[id]||'tour'+id[0].toUpperCase()+id.slice(1),run:()=>openGuide(id)}))]);
 window.pro={
+  depth:{connect:url=>{if(url)depthInput.url=url;depthInput.connect();},disconnect:()=>depthInput.disconnect(),
+    status:()=>({state:depthInput.client.state,note:depthInput.client.note,fresh:depthInput.client.fresh(),reason:depthInput.reason,source:depthInput.client.frame?.source,
+      sequence:depthInput.client.frame?.sequence,width:depthInput.client.frame?.width,height:depthInput.client.frame?.height,
+      intrinsics:depthInput.client.frame?Object.fromEntries(['fx','fy','cx','cy'].map(k=>[k,depthInput.client.frame[k]])):null,
+      key:depthInput.client.frame?depthKey(depthInput.client.frame):null}),
+    settings:value=>{if(value)depthInput.set(value,'Depth settings');return clone(depthInput.settings());},
+    calibrate:()=>depthInput.begin(WIDTH,HEIGHT,state.mapping?.projectors?.count??1),cancel:()=>{depthInput.calibrating=null;},
+    captureRoom:()=>{if(!depthInput.client.fresh())throw Error('Depth stream stale');depthInput.graphics().capture(depthInput.client.frame);}},
   randomGraph,
   director:{recipes:()=>clone(SCENE_RECIPES),palettes:()=>[...SCENE_PALETTES],build:brief=>directScene(state,brief)},
   tour:{start:()=>tour.start(),guide:id=>openGuide(id),guides:()=>Object.fromEntries(Object.entries(SPLASH_GUIDES).map(([k,g])=>[k,g.steps.map(s=>s.t)])),stop:()=>tour.stop(),go:i=>tour.go(i),next:()=>tour.next(),invite:()=>tour.invite(),steps:tour.steps.map(s=>s.t),status:()=>({index:tour.index,live:tour.live,ids:tour.ids})},
