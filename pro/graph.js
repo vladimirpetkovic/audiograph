@@ -294,8 +294,8 @@ export const TYPES = {
   waveform2d:ENGINE('waveforms','Waveform 2D','Flat audio-reactive line patterns.',{mode:pick('Waveform','circle',MODES.waveform2d.map(m=>m[0]),{labels:MODES.waveform2d}),...STYLE_PROPS},{},'2D'),
   ocean:LANDSCAPE('Ocean','Bass builds uneven swells and kicks send crests across the water.',{seed:53,height:6,pitch:-8,sunHeading:-15,sunHeight:10,haze:25,clouds:43}),
   iceField:LANDSCAPE('Ice Field','Transients open fractures across a glacial sheet.',{seed:81,height:6.5,pitch:-13,sunHeading:25,sunHeight:22,haze:44,clouds:64}),
-  grassField:LANDSCAPE('Grass Field','Midrange energy sends gusts through individual grass blades.',{seed:16,height:3.2,pitch:-4,sunHeading:-28,sunHeight:16,haze:27,clouds:31}),
-  mountains:LANDSCAPE('Mountains','Low frequencies slowly shift layered mountain ridges.',{seed:19,height:19,pitch:0,sunHeading:-37,sunHeight:22,haze:31,clouds:37}),
+  grassField:LANDSCAPE('Grass Field','Musical hits send gusts through a field of mixed grasses.',{seed:16,height:3.5,pitch:-5,sunHeading:-28,sunHeight:16,haze:25,clouds:33}),
+  mountains:LANDSCAPE('Mountains','Bass and transients shift the terrain in passing waves.',{seed:19,height:20,pitch:2,sunHeading:-37,sunHeight:22,haze:34,clouds:43}),
   // 3D Object: every form and primitive (and your OBJ as Model), drawn Normal (solid, lit) or as a Waveform (audio-reactive lines).
   waveform3d:ENGINE('3d','3D Object','A 3D form drawn solid (Normal), as audio-reactive lines (Waveform) or as Polygons (faces that light up and move with the sound). Model loads OBJ, FBX, USD, GLB or glTF; GLB/USD materials render as imported PBR in Normal. Animated FBX / GLB / glTF models play (Animation speed can follow the sound). Its “object” output feeds a Cloner or WebGPU particles’ emit.',{mode:pick('3D Object','sphere',MODES.waveform3d.map(m=>m[0]),{labels:MODES.waveform3d}),
     render:pick('Rendering','waveform',OBJECT_RENDERS.map(r=>r[0]),{labels:OBJECT_RENDERS}),...RIGID_PROPS,...POSITION_PROPS,...PRIM_PROPS,...STYLE_PROPS,

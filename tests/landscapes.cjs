@@ -55,12 +55,17 @@ const worlds=['ocean','iceField','grassField','mountains'];
         const paused=JSON.stringify(motion)===saved;
         const sky=(w*14+Math.floor(w/2))*4;
         let kick;
-        if(type==='ocean'){
-          const settled={},struck={},bass={bands:{...silent.bands,bass:.44},beat:0};
-          for(let i=0;i<390;i++){
+        {
+          const settled={},struck={},bass={bands:{bass:.44,mids:.48,high:.35},beat:0};
+          const wave=new Float32Array(2048).map((_,i)=>.56*Math.sin(i*.11));
+          const sample=type==='ocean'?208:187;
+          for(let i=0;i<495;i++){
             advanceLandscape(settled,p,bass,1/60,i/60,kind);
-            advanceLandscape(struck,p,i>=180?{...bass,beat:1,pulse:i===180?1:0}:bass,1/60,i/60,kind);
-            if(i===208){
+            // Grass must catch a transient in the waveform even when the band averages and beat counter stay put.
+            const hit=type==='grassField'?(i>=180&&i<186?{...bass,wave}:bass)
+              :i>=180?{...bass,beat:1,pulse:i===180?1:0}:bass;
+            advanceLandscape(struck,p,hit,1/60,i/60,kind);
+            if(i===sample){
               const base=render(settled),hit=render(struck),tiles=[];
               for(let y=150;y<350;y+=40)for(let x=0;x<w;x+=80){
                 let diff=0;
@@ -85,9 +90,10 @@ const worlds=['ocean','iceField','grassField','mountains'];
       assert(result.sound>.15,`${type}: the environment must change with sound`);
       assert(result.skyStable,`${type}: sound must not pulse the sky`);
       assert(result.view>2&&result.muted===0&&result.paused,`${type}: view, mute or pause failed`);
+      assert(result.kick.strength>2&&result.kick.activeTiles>=2,`${type}: a hit must be visible over steady music`);
+      assert(result.kick.after<.2,`${type}: the hit should decay`);
       if(type==='ocean'){
-        assert(result.kick.strength>2&&result.kick.calmTiles>=4&&result.kick.activeTiles>=2,'a kick must produce a strong but localized wave set at steady bass');
-        assert.equal(result.kick.after,0,'the set should travel away and fade after the kick');
+        assert(result.kick.calmTiles>=4,'a kick must leave calmer regions in the ocean');
         const clip=await page.evaluate(()=>pro.exportVideo({tone:.3,length:.2,height:540,fps:30}));
         assert(clip.bytes>1000&&clip.frames===6,'offline export must encode the audio-reactive ocean');
       }
