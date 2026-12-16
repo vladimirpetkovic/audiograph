@@ -148,7 +148,8 @@ export class DepthInput{
     const isolation=ui.el('select');isolation.dataset.property='depthIsolation';
     for(const [id,label] of [['range','Depth range'],['background','Empty-room subtraction'],['person','Provider person mask']])isolation.append(new Option(label,id));
     isolation.value=s.isolation;isolation.onchange=()=>this.set({isolation:isolation.value},'Depth isolation');body.append(ui.field('Isolate',isolation));
-    for(const [key,label,min,max,step] of [['near','Near · m',.1,20,.05],['far','Far · m',.11,30,.05],['edge','Edge gap · m',.01,1,.01],['inset','Inset · px',0,5,1],['difference','Background gap · m',.02,1,.01]]){
+    for(const [key,label,min,max,step] of [['near','Near · m',.1,20,.05],['far','Far · m',.11,30,.05],['edge','Edge gap · m',.01,1,.01],
+      ['inset','Inset · px',0,5,1],['softness','Softness · px',0,8,.5],['difference','Background gap · m',.02,1,.01]]){
       if(key==='difference'&&s.isolation!=='background')continue;
       const n=ui.el('input');Object.assign(n,{type:'number',min,max,step,value:s[key]});n.dataset.property='depth'+key;
       n.onchange=()=>{

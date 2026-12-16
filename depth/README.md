@@ -60,6 +60,11 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
    Select a depth range, or clear the area, select **Capture room**, and use
    **Empty-room subtraction**. For the synthetic scene, a far limit of 2.8 m
    excludes the simulated room at 3 m.
+   **Softness · px** fades the valid side of geometry edges and holes (default
+   2 px; set 0 for hard edges). It works in Mesh and Mask projection without
+   blurring artwork or filling unknown geometry. Missing depth, real occlusion
+   and sharp depth discontinuities can still leave gaps; softness does not
+   reconstruct those surfaces.
 3. Keep the phone and projector fixed. Select **Calibrate** to open the projector
    output and enlarged **Camera** view. Move the output window onto the projector
    display and double-click it for fullscreen. **Show output** brings it forward

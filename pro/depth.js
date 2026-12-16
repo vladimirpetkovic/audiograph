@@ -1,6 +1,6 @@
 // Provider-neutral depth frames. Camera coordinates: metres, X right, Y down, Z forward.
 export const DEPTH_URL='ws://127.0.0.1:7862/depth';
-export const DEPTH_DEFAULTS={enabled:false,near:.4,far:4,edge:.12,inset:1,isolation:'range',difference:.12,
+export const DEPTH_DEFAULTS={enabled:false,near:.4,far:4,edge:.12,inset:1,softness:2,isolation:'range',difference:.12,
   mapping:'mesh',textureScale:1,textureX:0,textureY:0,textureRotation:0,calibration:null};
 const number=(v,min,max,label)=>{if(!Number.isFinite(v)||v<min||v>max)throw Error('Invalid depth '+label);return v;};
 export function cleanDepth(value){
@@ -10,7 +10,7 @@ export function cleanDepth(value){
   const mapping=value.mapping===undefined?'mask':s.mapping;
   if(typeof s.enabled!=='boolean'||!['range','background','person'].includes(s.isolation)||!['mesh','mask'].includes(mapping))throw Error('Invalid depth controls');
   const out={enabled:s.enabled,near:number(s.near,.1,20,'near'),far:number(s.far,.11,30,'far'),
-    edge:number(s.edge,.01,1,'edge'),inset:number(s.inset,0,5,'inset'),
+    edge:number(s.edge,.01,1,'edge'),inset:number(s.inset,0,5,'inset'),softness:number(s.softness,0,8,'edge softness'),
     isolation:s.isolation,difference:number(s.difference,.02,1,'difference'),mapping,
     textureScale:number(s.textureScale,.05,8,'texture scale'),textureX:number(s.textureX,-2,2,'texture X'),
     textureY:number(s.textureY,-2,2,'texture Y'),textureRotation:number(s.textureRotation,-180,180,'texture rotation'),calibration:null};
@@ -293,6 +293,7 @@ export class DepthRenderer{
     this.textures=[gl.createTexture(),gl.createTexture(),gl.createTexture()];this.key='';this.background=null;this.backgroundRevision=0;
     this.valid=null;this.raw=null;this.preview=document.createElement('canvas');
     this.mask=document.createElement('canvas');this.projectedMask=document.createElement('canvas');
+    this.blurredMask=document.createElement('canvas');this.softMask=document.createElement('canvas');
     this.image=document.createElement('canvas');this.meshPreview=document.createElement('canvas');
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.lost=true;});
   }
@@ -399,12 +400,28 @@ export class DepthRenderer{
     return this.canvas;
   }
   apply(ctx,f,s,width,height,{transparent=false}={}){
-    let source=this.render(f,s,width,height);
-    source=this.insetMask(source,s.inset,width,height);
+    const source=this.projectionMask(f,s,width,height);
     const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
     const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(ctx.canvas,0,0);
     x.globalCompositeOperation='destination-in';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
     this.composite(ctx,c,width,height,transparent);
+  }
+  projectionMask(f,s,width,height){
+    let source=this.render(f,s,width,height);
+    const softness=number(s.softness??0,0,8,'edge softness'),key=[this.key,s.inset,softness].join('|');
+    if(softness&&this.softKey===key&&this.softFrame===f)return this.softMask;
+    source=this.insetMask(source,s.inset,width,height);
+    if(!softness)return source;
+    const blur=this.blurredMask,c=this.softMask;
+    for(const canvas of [blur,c])if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+    const b=blur.getContext('2d');
+    if(!('filter' in b))throw Error('Depth softness requires canvas filters; set Softness to 0');
+    b.globalCompositeOperation='copy';b.filter=`blur(${softness}px)`;b.drawImage(source,0,0);b.filter='none';b.globalCompositeOperation='source-over';
+    const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(source,0,0);
+    // Fade inward only: never spread projected light into missing geometry or blur artwork.
+    x.globalCompositeOperation='destination-in';
+    for(let i=0;i<3;i++)x.drawImage(blur,0,0);
+    x.globalCompositeOperation='source-over';this.softKey=key;this.softFrame=f;return c;
   }
   insetMask(source,inset,width,height){
     const r=Math.max(0,Math.round(inset)||0);
@@ -433,8 +450,8 @@ export class DepthRenderer{
     const source=this.render(f,s,width,height,{mode:1,texture:ctx.canvas});
     const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
     const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
-    if(Math.round(s.inset)){
-      const mask=this.insetMask(this.render(f,s,width,height),s.inset,width,height);
+    if(Math.round(s.inset)||s.softness>0){
+      const mask=this.projectionMask(f,s,width,height);
       x.globalCompositeOperation='destination-in';x.drawImage(mask,0,0);x.globalCompositeOperation='source-over';
     }
     this.composite(ctx,c,width,height,transparent);

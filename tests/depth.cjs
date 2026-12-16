@@ -91,6 +91,7 @@ async function pixels(page,coordinates){
       }
       const result=calibrateDepth(pairs),p=[.24,-.18,1.7],projected=projectDepth(result.matrix,p),expected=projectDepth(matrix,p);
       let planar=false,invalidSettings=false,invalidPacket=false;
+      const invalidSoftness=[-1,9,NaN,Infinity,'2'].every(softness=>{try{cleanDepth({softness});return false;}catch{return true;}});
       try{calibrateDepth(pairs.slice(0,4).concat(pairs.slice(0,4)));}catch{planar=true;}
       try{cleanDepth({near:5,far:2});}catch{invalidSettings=true;}
       try{decodeDepth(new ArrayBuffer(8));}catch{invalidPacket=true;}
@@ -106,12 +107,12 @@ async function pixels(page,coordinates){
       new Float32Array(buffer,4+header.length).fill(2);
       const nativeSize=decodeDepth(buffer).depth.length;
       f.depth[26*f.width+32]=0;const nearby=cameraPointNear(f,32,26);
-      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidPacket,n:f.depth.length,depth:f.depth[25*f.width+32],pairs,autofocus,changedLens,changedSize,scaledSize,nativeSize,nearby,
+      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidSoftness,invalidPacket,n:f.depth.length,depth:f.depth[25*f.width+32],pairs,autofocus,changedLens,changedSize,scaledSize,nativeSize,nearby,
         meshDefault:cleanDepth().mapping,legacyMapping:cleanDepth({enabled:false}).mapping,
         rgb:[f.rgb.width,f.rgb.height,f.rgb.data.length],legacyRgb:legacy.rgb};
     },{matrix,packet:[...packet()],legacyPacket:[...packet(false)]});
     assert.ok(math.rms<1e-8);math.projected.forEach((v,i)=>assert.ok(Math.abs(v-math.expected[i])<1e-8));
-    assert.ok(math.planar&&math.invalidSettings&&math.invalidPacket);assert.equal(math.n,width*height);assert.equal(math.depth,2);
+    assert.ok(math.planar&&math.invalidSettings&&math.invalidSoftness&&math.invalidPacket);assert.equal(math.n,width*height);assert.equal(math.depth,2);
     assert.ok(math.autofocus&&!math.changedLens&&!math.changedSize&&math.nearby);
     assert.ok(math.scaledSize);assert.equal(math.nativeSize,640*480);
     assert.equal(math.meshDefault,'mesh');assert.equal(math.legacyMapping,'mask');
@@ -214,6 +215,44 @@ async function pixels(page,coordinates){
     assert.equal(cached.emptyBounds,cached.bounds);assert.notEqual(cached.resetBounds,cached.bounds);assert.ok(cached.expanded);
     console.log('PASS: cached geometry and inset masks, live artwork, preview restoration and resolution-independent backgrounds');
     console.log('PASS: stable 3D inspection through depth noise and missing samples, explicit reframe and room expansion');
+    const feather=await page.evaluate(async()=>{
+      const {DepthRenderer,cleanDepth}=await import('./depth.js'),r=new DepthRenderer(),f={
+        source:'hole-edges',width:32,height:24,fx:32,fy:24,cx:16,cy:12,sequence:1,mask:null,
+        depth:Float32Array.from({length:32*24},(_,i)=>i%32>=14&&i%32<=17&&Math.floor(i/32)>=10&&Math.floor(i/32)<=13?0:2)};
+      const c=document.createElement('canvas');c.width=128;c.height=96;const x=c.getContext('2d');
+      const s={...cleanDepth(),near:.1,far:3,inset:0,calibration:{matrix:[1,0,.5,0,0,1,.5,0,0,0,1,0]}};
+      let blurs=0;const b=r.blurredMask.getContext('2d'),draw=b.drawImage.bind(b);
+      b.drawImage=(...args)=>{blurs++;return draw(...args);};
+      const paint=(method,softness,frame=f,{inset=0,width=128,height=96}={})=>{
+        if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+        x.clearRect(0,0,width,height);x.fillStyle='#40b070';x.fillRect(0,0,width,height);
+        r[method](x,frame,{...s,softness,inset},width,height,{transparent:true});return x.getImageData(0,0,width,height).data;};
+      const results=[];
+      for(const method of ['apply','applyMesh']){
+        const hard=paint(method,0),soft=paint(method,2);let partial=0,leak=0,colorBlur=0;
+        for(let i=0;i<hard.length;i+=4){
+          if(hard[i+3]===0&&soft[i+3]!==0)leak++;
+          if(hard[i+3]===255&&soft[i+3]>0&&soft[i+3]<255)partial++;
+          if(soft[i+3]===255&&(soft[i]!==64||soft[i+1]!==176||soft[i+2]!==112))colorBlur++;
+        }
+        const center=(48*128+64)*4+3,inside=(20*128+20)*4;
+        const before=blurs,again=paint(method,2),cached=blurs===before,same=soft.every((v,i)=>v===again[i]);
+        const stronger=paint(method,4),changedSoftness=soft.some((v,i)=>v!==stronger[i]);
+        paint(method,2,f,{inset:1});paint(method,2,f,{width:256,height:192});
+        const changed={...f,sequence:2,depth:Float32Array.from(f.depth,(_,i)=>i%32>=3&&i%32<=6&&Math.floor(i/32)>=3&&Math.floor(i/32)<=6?0:2)};
+        const moved=paint(method,2,changed),restored=paint(method,0);
+        results.push({partial,leak,colorBlur,same,cached,changedSoftness,invalidations:blurs-before,holeAlpha:soft[center],inside:[...soft.slice(inside,inside+4)],
+          oldHoleAlpha:moved[center],newHoleAlpha:moved[(18*128+18)*4+3],restored:hard.every((v,i)=>v===restored[i])});
+      }
+      r.dispose();return results;
+    });
+    for(const result of feather){
+      assert.ok(result.partial>0,'Softness must fade valid edges');assert.equal(result.leak,0,'Softness must not illuminate unknown geometry');
+      assert.equal(result.colorBlur,0);assert.equal(result.holeAlpha,0);assert.deepEqual(result.inside,[64,176,112,255]);
+      assert.equal(result.oldHoleAlpha,255);assert.equal(result.newHoleAlpha,0);
+      assert.ok(result.same&&result.cached&&result.changedSoftness&&result.restored);assert.equal(result.invalidations,4);
+    }
+    console.log('PASS: soft hole transitions in Mesh and Mask, no gap filling or artwork blur, cached masks and moving geometry');
     const bridgeURL=`ws://127.0.0.1:${server.address().port}/depth`;
     fixture.rejectDetail=true;
     await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
@@ -308,6 +347,11 @@ async function pixels(page,coordinates){
     await page.evaluate(()=>pro.undo());assert.equal(await page.evaluate(()=>pro.depth.settings().textureX),0);
     await page.evaluate(()=>pro.redo());assert.equal(await page.evaluate(()=>pro.depth.settings().textureX),.1);
     await page.evaluate(()=>pro.depth.settings({textureX:0}));
+    await page.locator('[data-property="depthsoftness"]').fill('4');await page.locator('[data-property="depthsoftness"]').dispatchEvent('change');
+    assert.equal(await page.evaluate(()=>pro.depth.settings().softness),4);
+    await page.evaluate(()=>pro.undo());assert.equal(await page.evaluate(()=>pro.depth.settings().softness),2);
+    await page.evaluate(()=>pro.redo());assert.equal(await page.evaluate(()=>pro.depth.settings().softness),4);
+    await page.evaluate(()=>pro.depth.settings({softness:2}));
     await page.locator('[data-property="depthMeshReset"]').click();
     assert.deepEqual(await page.evaluate(()=>pro.depth.status().meshView),{yaw:15,pitch:-10,distance:1});
     await page.locator('[data-map-cat="surface"] [data-property="depthView"] [data-value="depth"]').click();
