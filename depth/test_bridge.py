@@ -88,7 +88,7 @@ class FramesTest(unittest.TestCase):
         header, _, _ = decode(bridge.encode(frame, now=0, include_rgb=True))
         self.assertEqual(header["rgb"], {"width": 960, "height": 720})
 
-    def test_large_depth_is_decimated_with_intrinsics(self):
+    def test_native_detail_and_legacy_decimation_preserve_intrinsics(self):
         depth = np.arange(480 * 640, dtype=np.float32).reshape(480, 640) + 1
         sdk = SimpleNamespace(
             get_depth_frame=lambda: depth,
@@ -97,10 +97,15 @@ class FramesTest(unittest.TestCase):
             get_intrinsic_mat=lambda: SimpleNamespace(fx=500, fy=400, tx=320, ty=240),
             get_device_type=lambda: 1)
         frame = bridge.record3d_frame(sdk, 0)
-        self.assertEqual(frame.depth.shape, (240, 320))
-        self.assertEqual(frame.intrinsics, (250, 200, 160, 120))
-        self.assertEqual(frame.depth[3, 5], depth[6, 10])
-        bridge.encode(frame, now=0)
+        self.assertEqual(frame.depth.shape, (480, 640))
+        self.assertEqual(frame.intrinsics, (500, 400, 320, 240))
+        header, decoded, _ = decode(bridge.encode(frame, now=0))
+        self.assertEqual((header["width"], header["height"]), (320, 240))
+        self.assertEqual((header["fx"], header["fy"], header["cx"], header["cy"]), (250, 200, 160, 120))
+        self.assertEqual(decoded.reshape(240, 320)[3, 5], depth[6, 10])
+        header, decoded, _ = decode(bridge.encode(frame, now=0, detail=True))
+        self.assertEqual((header["width"], header["height"]), (640, 480))
+        np.testing.assert_array_equal(decoded.reshape(480, 640), depth)
         sdk.get_depth_frame = lambda: np.empty((0, 0), dtype=np.float32)
         with self.assertRaises(bridge.EmptyFrame):
             bridge.record3d_frame(sdk, 0)
@@ -229,6 +234,24 @@ class WebsocketTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(decoded_mask, mask.tobytes())
             self.assertEqual(data[-rgb.size:], rgb.tobytes())
 
+    async def test_detail_negotiation_keeps_legacy_frames_small(self):
+        depth = np.ones((480, 640), dtype=np.float32)
+        mask = np.zeros_like(depth, dtype=np.uint8)
+        mask[:, 100:200] = 255
+        self.latest.publish(bridge.Frame("record3d", depth, (500, 400, 320, 240),
+                                         time.monotonic(), mask=mask))
+        async with connect(self.url + "/depth") as legacy, connect(self.url + "/depth", max_size=8388608) as mesh:
+            await legacy.send('{"type":"next"}')
+            header, _, legacy_mask = decode(await legacy.recv())
+            self.assertEqual((header["width"], header["height"]), (320, 240))
+            self.assertEqual(legacy_mask, mask[::2, ::2].tobytes())
+            await mesh.send('{"type":"next","detail":true}')
+            header, native, native_mask = decode(await mesh.recv())
+            self.assertEqual((header["width"], header["height"]), (640, 480))
+            self.assertEqual(header["fx"], 500)
+            self.assertEqual(native.size, depth.size)
+            self.assertEqual(native_mask, mask.tobytes())
+
     async def test_reject_origin_path_and_invalid_control(self):
         for url, origin in ((self.url + "/depth", "https://evil.test"),
                             (self.url + "/wrong", "http://localhost")):
@@ -242,6 +265,11 @@ class WebsocketTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error.exception.rcvd.code, 1008)
         async with connect(self.url + "/depth") as ws:
             await ws.send('{"type":"next","rgb":"yes"}')
+            with self.assertRaises(ConnectionClosed) as error:
+                await ws.recv()
+            self.assertEqual(error.exception.rcvd.code, 1008)
+        async with connect(self.url + "/depth") as ws:
+            await ws.send('{"type":"next","detail":"yes"}')
             with self.assertRaises(ConnectionClosed) as error:
                 await ws.recv()
             self.assertEqual(error.exception.rcvd.code, 1008)

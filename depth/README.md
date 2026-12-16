@@ -46,7 +46,16 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
    Approve the site's local-network access prompt. If
    previously denied, allow local-network access in site settings and reconnect.
    If the depth preview looks mirrored, use **Flip view**; projector output is unchanged.
-2. Select a depth range, or clear the area, select **Capture room**, and use
+2. New surfaces use **Mapping → 3D mesh**: visuals are textured onto temporary
+   triangles reconstructed from the current depth frame, then reprojected into
+   the calibrated projector. Select **View → Mesh**, drag to orbit and scroll to
+   zoom; **Reset 3D view** restores the inspection camera. Scale, X, Y and Rotate
+   place the visual on the mesh. Inspection does not move the physical projector
+   or change its calibration. Existing saved surfaces retain **Mask** mode;
+   select **3D mesh** to switch from clipping flat projector imagery.
+   This is live, single-view visible geometry, not an accumulated whole-room scan.
+   Keep the phone fixed; geometry hidden from its camera is not reconstructed.
+   Select a depth range, or clear the area, select **Capture room**, and use
    **Empty-room subtraction**. For the synthetic scene, a far limit of 2.8 m
    excludes the simulated room at 3 m.
 3. Keep the phone and projector fixed. Select **Calibrate** to open the enlarged
@@ -57,6 +66,9 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
    or select a numbered point to replace it; **Back** removes the last sample.
    Providers without RGB use the **Depth** view. This supports one projector only.
 4. Select **Projection On**, then **Detach** for the projector output.
+   Projection and mesh inspection request depth without RGB; the camera stream
+   runs at up to 10 Hz for calibration or a non-projecting Camera preview.
+   A frame 500 ms or older blanks only its own depth surface.
 
 Saved calibrations do not save the room snapshot or automatically connect the
 bridge. Connect and recapture the empty room each session. Offline export
@@ -76,6 +88,11 @@ at-most-one-second-old frame, or after at most one second a text message
 `{"type":"status","message":"..."}`; poll again after either response.
 To request the aligned camera preview, send `{"type":"next","rgb":true}` instead.
 Depth-only requests retain their original packet layout.
+The optional boolean `detail:true` preserves native depth up to 1024 pixels
+per dimension and 1,048,576 pixels in total; omitted or false retains the
+legacy 262,144-pixel limit through nearest-sample decimation and scaled
+intrinsics. RGB and detail may be requested together. Update/restart the bridge
+for full mesh detail; older bridges continue at legacy detail after negotiation.
 
 Binary messages consist of a little-endian uint32 **padded** UTF-8 JSON byte
 length, the JSON padded with ASCII spaces to a 4-byte boundary, then `width*height`
@@ -85,7 +102,7 @@ the header also contains `rgb:{"width":W,"height":H}` and the mask/depth is foll
 by exactly `W*H*3` row-major uint8 RGB bytes. RGB dimensions are at most 960 each.
 The camera image shares normalized image coordinates with depth; it may have
 a higher resolution. RGB stays local to the bridge and browser.
-RGB clients should allow binary messages up to 4 MiB.
+Clients requesting native depth and RGB should allow binary messages up to 8 MiB.
 JSON fields are `version` (1), `source` (`record3d` or `synthetic`), `width`,
 `height`, `fx`, `fy`, `cx`, `cy`, `sequence`, `ageMs`, and `mask`. `ageMs` is
 elapsed time since the SDK callback arrived (or synthetic generation). It is a

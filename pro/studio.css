@@ -52,6 +52,9 @@ select.tbtn option{background:var(--elevated);color:var(--tx);text-transform:non
 .fx-card.fx-dim:not(.fx-mix){opacity:.45}
 .fx-auto-now{font-size:.62rem;color:var(--cat,var(--tx2));min-height:1em}
 .depth-status{font-size:.62rem;color:var(--tx2);min-height:2.8em}
+.map-depth-placement{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.map-depth-placement input{min-width:0;width:100%}
+.depth-dialog [hidden],[data-depth-panel] [hidden]{display:none!important}
 .fx-song{position:relative;display:flex;height:10px;border-radius:3px;overflow:hidden;background:rgba(255,255,255,.04)}.fx-song:empty{display:none}
 .fx-song i{display:block;min-width:1px}.fx-song-intro{background:#3a4660}.fx-song-build{background:#7a6a2e}.fx-song-drop{background:#b0413e}.fx-song-break{background:#2f5f58}
 .fx-song b{position:absolute;top:0;bottom:0;width:2px;background:#fff}.fx-song u{position:absolute;top:-1px;bottom:-1px;width:2px;background:var(--cat,#fff);box-shadow:0 0 4px #fff}

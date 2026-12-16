@@ -3,17 +3,22 @@ import {DEPTH_URL,DEPTH_DEFAULTS,DepthClient,DepthRenderer,depthKey,depthMatches
 
 const TARGETS=[[.2,.2],[.5,.8],[.8,.2],[.2,.8],[.5,.2],[.8,.8],[.2,.5],[.8,.5],[.5,.5]];
 export class DepthInput{
-  constructor({getSettings,edit,message,client,onConnect=()=>{},onDisconnect=()=>{},onCalibrate=()=>{}}){
+  constructor({getSettings,getTexture=()=>null,edit,message,client,onConnect=()=>{},onDisconnect=()=>{},onCalibrate=()=>{}}){
     this.getSettings=getSettings;this.edit=edit;this.message=message;
+    this.getTexture=getTexture;this.meshView={yaw:15,pitch:-10,distance:1};this.meshDrag=null;
     this.client=client||new DepthClient(()=>this.update());this.onConnect=onConnect;this.onDisconnect=onDisconnect;this.onCalibrate=onCalibrate;
     this.renderer=null;this.calibrating=null;this.surfaceCanvas=null;
     this.lastPreview=0;this.displayed=null;this.displayedMirrored=false;this.reason='';this.calibrationError='';this.status=null;this.preview=null;
     this.url=localStorage.getItem('agpro.depth.url')||DEPTH_URL;
-    this.dialog=null;this.largePreview=null;this.largeStatus=null;this.pointControls=null;this.viewControls=[];this.flipControls=[];
+    this.dialog=null;this.largePreview=null;this.largeStatus=null;this.pointControls=null;this.viewControls=[];this.flipControls=[];this.meshControls=[];
   }
   settings(){return this.getSettings()||DEPTH_DEFAULTS;}
   previewMirrored(){return localStorage.getItem('agpro.depth.previewMirror')==='1';}
-  previewMode(){return this.client.frame?.rgb&&localStorage.getItem('agpro.depth.previewMode')!=='depth'?'camera':'depth';}
+  previewMode(){
+    const mode=localStorage.getItem('agpro.depth.previewMode');
+    if(mode==='mesh'&&!this.calibrating)return 'mesh';
+    return this.client.wantRgb!==false&&this.client.cameraFrame?.rgb&&mode!=='depth'?'camera':'depth';
+  }
   pointIndex(){return this.calibrating?.retry??this.calibrating?.points.length??0;}
   refreshPreview(){this.lastPreview=-Infinity;this.updatePreview();this.update();}
   cancel(){this.calibrating=null;this.calibrationError='';this.closePreview();this.update();}
@@ -30,26 +35,34 @@ export class DepthInput{
   update(){
     for(const root of this.viewControls)for(const b of root.querySelectorAll('button')){
       const on=b.dataset.value===this.previewMode();b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
-      b.disabled=b.dataset.value==='camera'&&!this.client.frame?.rgb;
+      b.disabled=b.dataset.value==='camera'&&this.settings().enabled&&!this.calibrating||b.dataset.value==='mesh'&&!!this.calibrating;
+      if(b.dataset.value==='camera')b.title=this.settings().enabled&&!this.calibrating?'Camera preview pauses during projection':'Camera image available after connecting';
     }
     for(const b of this.flipControls){const on=this.previewMirrored();b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}
+    for(const b of this.meshControls){b.hidden=this.previewMode()!=='mesh';b.disabled=!!this.calibrating;}
     for(const b of this.pointControls?.querySelectorAll('button')||[]){
       const i=Number(b.dataset.depthPoint)-1;b.disabled=!this.calibrating||i>=this.calibrating.points.length;
       b.classList.toggle('on',!!this.calibrating&&i===this.pointIndex());
     }
+    if(this.pointControls)this.pointControls.hidden=!this.calibrating;
+    if(this.dialogTitle){
+      const title=this.calibrating?'Depth calibration':'Live depth';
+      this.dialogTitle.textContent=title;this.dialog.setAttribute('aria-label',title);
+    }
     const statuses=[this.status,this.largeStatus].filter(s=>s?.isConnected);if(!statuses.length)return;
     const c=this.client,f=c.frame;
-    const base=c.fresh()?`${f.source==='synthetic'?'Synthetic':'Live'} · ${f.width}×${f.height} · age ≤ ${Math.round(f.ageBound+performance.now()-f.receivedAt)} ms`:c.note;
+    const base=c.fresh()?`${f.source==='synthetic'?'Synthetic':'Live'} · ${f.width}×${f.height} · age ≤ ${Math.round(f.ageBound+performance.now()-f.receivedAt)} ms${c.detailUnsupported?' · update USB bridge for full detail':''}`:c.note;
     const instruction=this.previewMode()==='camera'?'click projected X in camera view':'click board center in depth view';
     const text=this.calibrating?`Point ${this.pointIndex()+1}/9 · ${this.calibrating.error||this.reason||instruction}`:
       this.calibrationError||this.reason||base;
     for(const status of statuses){if(status.textContent!==text)status.textContent=text;status.classList.toggle('error',!!(this.calibrating?.error||this.calibrationError));}
-    if(this.backButton)this.backButton.disabled=!this.calibrating?.points.length;
+    if(this.backButton){this.backButton.disabled=!this.calibrating?.points.length;this.backButton.hidden=!this.calibrating;}
     if(this.restartButton)this.restartButton.textContent=this.calibrating?'Restart':'Calibrate';
   }
   begin(width,height,projectors=1){
     if(projectors!==1)throw Error('Live depth requires one projector');
     if(!this.client.fresh())throw Error('Connect a fresh depth stream first');
+    this.client.wantRgb=true;this.client.nextRgbAt=0;
     this.onCalibrate();
     this.calibrating={points:[],key:depthKey(this.client.frame),aspect:width/height,error:'',retry:null};this.calibrationError='';
     this.reason='';this.message('Align a matte target with each cross; use at least three different distances');
@@ -76,7 +89,7 @@ export class DepthInput{
     this.update();
   }
   panel(root,{width,height,projectors=1,embedded=false}){
-    this.closePreview();this.viewControls=[];this.flipControls=[];
+    this.closePreview();this.viewControls=[];this.flipControls=[];this.meshControls=[];
     const s=this.settings(),parts=embedded?{root:ui.el('div','map-sub')}:ui.panel({id:'map.depth',title:'Live depth',open:false});
     const section=parts.root,body=parts.body||section;section.dataset.depthPanel='';root.append(section);
     const url=ui.el('input');url.type='text';url.value=this.url;url.dataset.property='depthURL';url.setAttribute('aria-label','Depth bridge');
@@ -91,7 +104,17 @@ export class DepthInput{
     this.previewControls(body,{width,height,projectors});
     const status=this.status=ui.el('div','depth-status');status.setAttribute('role','status');body.append(status);
     const cv=this.preview=ui.el('canvas');cv.width=256;cv.height=192;cv.style.cssText='width:100%;height:auto;display:block;background:#000;cursor:crosshair';cv.setAttribute('aria-label','Live depth view');
-    cv.onclick=e=>this.clickPreview(e);body.append(cv);
+    this.bindPreview(cv);body.append(cv);
+    body.append(ui.field('Mapping',ui.chips({options:[['mesh','3D mesh'],['mask','Mask']],value:s.mapping,property:'depthMapping',
+      onChange:mapping=>this.set({mapping},'Depth mapping')})));
+    if(s.mapping==='mesh'){
+      const placement=ui.el('div','map-depth-placement');body.append(placement);
+      for(const [key,label,min,max,step] of [['textureScale','Scale',.05,8,.05],['textureX','X',-2,2,.01],['textureY','Y',-2,2,.01],['textureRotation','Rotate',-180,180,1]]){
+        const input=ui.el('input');Object.assign(input,{type:'number',min,max,step,value:s[key]});input.dataset.property='depth'+key;
+        input.onchange=()=>{try{this.set({[key]:Number(input.value)},'Depth texture '+label);}catch(error){input.value=s[key];this.message(error.message,true);}};
+        placement.append(ui.field(label,input));
+      }
+    }
     body.append(ui.field('Projection',ui.toggle({value:s.enabled,property:'depthEnabled',labels:['On','Off'],
       onChange:v=>{
         if(v&&projectors!==1){this.message('Live depth requires one projector',true);return;}
@@ -121,7 +144,7 @@ export class DepthInput{
     this.update();
   }
   previewControls(root,{width,height,projectors},expanded=false){
-    const modes=ui.chips({options:[['camera','Camera'],['depth','Depth']],value:this.previewMode(),property:'depthView',
+    const modes=ui.chips({options:[['mesh','Mesh'],['camera','Camera'],['depth','Depth']],value:this.previewMode(),property:'depthView',
       onChange:mode=>{localStorage.setItem('agpro.depth.previewMode',mode);this.refreshPreview();}});
     this.viewControls.push(modes);root.append(ui.field('View',modes));
     const row=ui.el('div','map-actions');root.append(row);
@@ -131,6 +154,28 @@ export class DepthInput{
       const large=ui.el('button','mbtn','Enlarge');large.type='button';large.dataset.property='depthEnlarge';
       large.onclick=()=>this.openPreview(width,height,projectors);row.append(large);
     }
+    const reset=ui.el('button','mbtn','Reset 3D view');reset.type='button';reset.dataset.property='depthMeshReset';
+    reset.onclick=()=>{this.meshView={yaw:15,pitch:-10,distance:1};localStorage.setItem('agpro.depth.previewMode','mesh');this.refreshPreview();};
+    this.meshControls.push(reset);row.append(reset);
+  }
+  bindPreview(cv){
+    cv.onclick=e=>this.clickPreview(e);
+    cv.onpointerdown=e=>{
+      if(this.previewMode()!=='mesh'||this.calibrating)return;
+      e.preventDefault();cv.setPointerCapture(e.pointerId);this.meshDrag={id:e.pointerId,x:e.clientX,y:e.clientY};
+    };
+    cv.onpointermove=e=>{
+      const drag=this.meshDrag;if(!drag||drag.id!==e.pointerId||!cv.hasPointerCapture(e.pointerId))return;
+      this.meshView.yaw+=(e.clientX-drag.x)*.35;
+      this.meshView.pitch=Math.max(-75,Math.min(75,this.meshView.pitch+(e.clientY-drag.y)*.35));
+      drag.x=e.clientX;drag.y=e.clientY;this.lastPreview=-Infinity;
+    };
+    cv.onpointerup=cv.onpointercancel=()=>{this.meshDrag=null;};
+    cv.addEventListener('wheel',e=>{
+      if(this.previewMode()!=='mesh'||this.calibrating)return;
+      e.preventDefault();this.meshView.distance=Math.max(.25,Math.min(8,this.meshView.distance*Math.exp(e.deltaY*.001)));
+      this.lastPreview=-Infinity;
+    },{passive:false});
   }
   clickPreview(e){
     const r=e.currentTarget.getBoundingClientRect(),f=this.displayed;
@@ -146,12 +191,13 @@ export class DepthInput{
   }
   openPreview(width,height,projectors=1){
     if(this.dialog?.open)return;
-    const dialog=this.dialog=ui.el('dialog','ag-dialog depth-dialog');dialog.setAttribute('aria-label','Depth calibration');
-    const head=ui.el('div','depth-dialog-head');head.append(ui.el('strong','','Depth calibration'));
+    const title=this.calibrating?'Depth calibration':'Live depth';
+    const dialog=this.dialog=ui.el('dialog','ag-dialog depth-dialog');dialog.setAttribute('aria-label',title);
+    const head=ui.el('div','depth-dialog-head');this.dialogTitle=ui.el('strong','',title);head.append(this.dialogTitle);
     const close=ui.el('button','mbtn','Close');close.type='button';close.onclick=()=>this.cancel();head.append(close);dialog.append(head);
     this.previewControls(dialog,{width,height,projectors},true);
     this.largeStatus=ui.el('div','depth-status');this.largeStatus.setAttribute('role','status');dialog.append(this.largeStatus);
-    const cv=this.largePreview=ui.el('canvas','depth-large-preview');cv.setAttribute('aria-label','Calibration camera view');cv.onclick=e=>this.clickPreview(e);dialog.append(cv);
+    const cv=this.largePreview=ui.el('canvas','depth-large-preview');cv.setAttribute('aria-label','Calibration camera view');this.bindPreview(cv);dialog.append(cv);
     const points=this.pointControls=ui.el('div','map-actions');dialog.append(points);
     for(let i=0;i<TARGETS.length;i++){
       const b=ui.el('button','mbtn',String(i+1));b.type='button';b.dataset.depthPoint=String(i+1);b.title='Redo point '+(i+1);
@@ -169,21 +215,24 @@ export class DepthInput{
     document.body.append(dialog);dialog.showModal();this.refreshPreview();
   }
   closePreview(){
-    const dialog=this.dialog;this.dialog=null;this.largePreview=null;this.largeStatus=null;this.pointControls=null;this.backButton=null;this.restartButton=null;
+    const dialog=this.dialog;this.dialog=null;this.dialogTitle=null;this.largePreview=null;this.largeStatus=null;this.pointControls=null;this.backButton=null;this.restartButton=null;
     if(dialog){dialog.close();dialog.remove();}
     this.viewControls=this.viewControls.filter(c=>c.isConnected);this.flipControls=this.flipControls.filter(c=>c.isConnected);
   }
   updatePreview(){
-    const s=this.settings(),f=this.client.frame;
+    const s=this.settings(),f=this.previewMode()==='camera'?this.client.cameraFrame:this.client.frame;
     const previews=[this.preview,this.largePreview].filter(p=>p?.isConnected);
     if(previews.length&&performance.now()-this.lastPreview>100){
       this.lastPreview=performance.now();
       for(const p of previews)p.getContext('2d').clearRect(0,0,p.width,p.height);
-      if(this.client.fresh()){
+      if(this.client.fresh()&&f&&performance.now()-f.receivedAt+f.ageBound<500){
         try{
-          const c=this.graphics().drawPreview(f,s,{camera:this.previewMode()==='camera'});
+          const mode=this.previewMode(),large=this.largePreview?.isConnected,c=mode==='mesh'?this.graphics().drawMeshPreview(f,s,
+            {...this.meshView,width:large?800:360,height:large?600:270,texture:s.mapping==='mesh'?this.getTexture():null}):
+            this.graphics().drawPreview(f,s,{camera:mode==='camera'});
           const mirrored=this.previewMirrored();
           for(const p of previews){
+            p.dataset.view=mode;p.style.cursor=mode==='mesh'?'grab':'crosshair';p.style.touchAction=mode==='mesh'?'none':'auto';
             if(p.width!==c.width||p.height!==c.height){p.width=c.width;p.height=c.height;}
             if(p===this.largePreview){const aspect=c.width/c.height;p.style.width=`min(100%, calc(${85*aspect}dvh / var(--uiz) - ${240*aspect}px))`;}
             const x=p.getContext('2d');x.save();if(mirrored){x.translate(p.width,0);x.scale(-1,1);}x.drawImage(c,0,0);x.restore();
@@ -212,12 +261,25 @@ export class DepthInput{
       }else this.reason='Calibration paused: fresh matching depth required';
     }else if(s.enabled){
       if(offline)this.reason='Live depth is unavailable during offline export';
-      else if(!this.client.fresh())this.reason='Projection blanked: depth stream stale or disconnected';
+      else if(!this.client.fresh()){
+        const c=this.client;
+        if(!c.running)this.reason='Projection blanked: disconnected; click Connect';
+        else if(c.state!=='connected'||!c.frame)this.reason='Projection blanked: '+c.note;
+        else if(c.frame.ageMs>=500)this.reason=`Projection blanked: phone depth is stale (${Math.round(c.age())} ms)`;
+        else this.reason=`Projection blanked: depth stale (${Math.round(c.age())} ms); try lower output resolution`;
+      }
       else if(!s.calibration||!depthMatches(f,s.calibration.key)||Math.abs(width/height-s.calibration.aspect)>.001)this.reason='Projection blanked: recalibrate this camera/output';
       else if(s.isolation==='person'&&!f.mask)this.reason='Projection blanked: provider has no person mask';
-      else if(s.isolation==='background'&&(!this.renderer?.background||!depthMatches(f,this.renderer.background.key)))this.reason='Projection blanked: capture the empty room';
+      else if(s.isolation==='background'&&(!this.renderer?.background||!depthMatches(f,this.renderer.background.key)||
+        this.renderer.background.depth.length!==f.depth.length))this.reason='Projection blanked: capture the empty room';
       if(this.reason)black();
-      else try{this.graphics().apply(ctx,f,s,width,height,{transparent});}
+      else try{
+        if(s.mapping==='mesh')this.graphics().applyMesh(ctx,f,s,width,height,{transparent});
+        else this.graphics().apply(ctx,f,s,width,height,{transparent});
+        if(!this.client.fresh()){
+          black();this.reason=`Projection blanked: depth stale (${Math.round(this.client.age())} ms); try lower output resolution`;
+        }
+      }
       catch(error){black();this.reason=error.message;this.message(error.message,true);}
     }
     this.update();

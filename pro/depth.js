@@ -1,15 +1,19 @@
 // Provider-neutral depth frames. Camera coordinates: metres, X right, Y down, Z forward.
 export const DEPTH_URL='ws://127.0.0.1:7862/depth';
-export const DEPTH_DEFAULTS={enabled:false,near:.4,far:4,edge:.12,inset:1,isolation:'range',difference:.12,calibration:null};
+export const DEPTH_DEFAULTS={enabled:false,near:.4,far:4,edge:.12,inset:1,isolation:'range',difference:.12,
+  mapping:'mesh',textureScale:1,textureX:0,textureY:0,textureRotation:0,calibration:null};
 const number=(v,min,max,label)=>{if(!Number.isFinite(v)||v<min||v>max)throw Error('Invalid depth '+label);return v;};
 export function cleanDepth(value){
   if(value===undefined)return {...DEPTH_DEFAULTS};
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid depth settings');
   const s={...DEPTH_DEFAULTS,...value};
-  if(typeof s.enabled!=='boolean'||!['range','background','person'].includes(s.isolation))throw Error('Invalid depth controls');
+  const mapping=value.mapping===undefined?'mask':s.mapping;
+  if(typeof s.enabled!=='boolean'||!['range','background','person'].includes(s.isolation)||!['mesh','mask'].includes(mapping))throw Error('Invalid depth controls');
   const out={enabled:s.enabled,near:number(s.near,.1,20,'near'),far:number(s.far,.11,30,'far'),
     edge:number(s.edge,.01,1,'edge'),inset:number(s.inset,0,5,'inset'),
-    isolation:s.isolation,difference:number(s.difference,.02,1,'difference'),calibration:null};
+    isolation:s.isolation,difference:number(s.difference,.02,1,'difference'),mapping,
+    textureScale:number(s.textureScale,.05,8,'texture scale'),textureX:number(s.textureX,-2,2,'texture X'),
+    textureY:number(s.textureY,-2,2,'texture Y'),textureRotation:number(s.textureRotation,-180,180,'texture rotation'),calibration:null};
   if(out.near>=out.far)throw Error('Depth far must exceed near');
   if(s.calibration!==null){
     const c=s.calibration;
@@ -31,7 +35,7 @@ export function decodeDepth(buffer){
   const h=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(buffer,4,size)));
   if(h.version!==1||typeof h.source!=='string'||!h.source.length||h.source.length>80||
     !Number.isInteger(h.width)||!Number.isInteger(h.height)||h.width<2||h.height<2||
-    h.width>1024||h.height>1024||h.width*h.height>262144||typeof h.mask!=='boolean'||
+    h.width>1024||h.height>1024||h.width*h.height>1048576||typeof h.mask!=='boolean'||
     !Number.isSafeInteger(h.sequence)||h.sequence<0)throw Error('Unsupported depth frame');
   for(const k of ['fx','fy'])number(h[k],.01,100000,k);
   number(h.cx,-h.width,h.width*2,'cx');number(h.cy,-h.height,h.height*2,'cy');
@@ -53,11 +57,12 @@ export function decodeDepth(buffer){
 export const depthKey=f=>[f.source,f.width,f.height,...['fx','fy','cx','cy'].map(k=>f[k].toFixed(3))].join(':');
 export function depthMatches(f,key){
   const fields=String(key).split(':'),values=fields.splice(-6).map(Number);
-  if(fields.join(':')!==f.source||values.length!==6||values.some(v=>!Number.isFinite(v))||
-    values[0]!==f.width||values[1]!==f.height)return false;
+  if(fields.join(':')!==f.source||values.length!==6||values.some(v=>!Number.isFinite(v))||values[0]<2||values[1]<2)return false;
+  const scale=f.width/values[0];
+  if(Math.abs(scale-f.height/values[1])>1e-6)return false;
   // ARKit intrinsics breathe with autofocus. Unproject using each frame's own intrinsics.
-  return ['fx','fy'].every((k,i)=>Math.abs(f[k]-values[i+2])<=values[i+2]*.02)&&
-    Math.abs(f.cx-values[4])<=Math.max(2,f.width*.01)&&Math.abs(f.cy-values[5])<=Math.max(2,f.height*.01);
+  return ['fx','fy'].every((k,i)=>Math.abs(f[k]-values[i+2]*scale)<=values[i+2]*scale*.02)&&
+    Math.abs(f.cx-values[4]*scale)<=Math.max(2,f.width*.01)&&Math.abs(f.cy-values[5]*scale)<=Math.max(2,f.height*.01);
 }
 export function cameraPoint(f,x,y){
   const d=f.depth[y*f.width+x];
@@ -133,17 +138,17 @@ export function calibrateDepth(points){
 }
 
 export class DepthClient{
-  constructor(onChange=()=>{}){this.onChange=onChange;this.state='offline';this.note='Disconnected';this.frame=null;this.ws=null;this.retry=null;this.timer=null;this.poll=null;this.running=false;this.sequence=-1;}
+  constructor(onChange=()=>{}){this.onChange=onChange;this.state='offline';this.note='Disconnected';this.frame=null;this.cameraFrame=null;this.nextRgbAt=0;this.ws=null;this.retry=null;this.timer=null;this.poll=null;this.running=false;this.sequence=-1;}
   connect(url=DEPTH_URL){
     const u=new URL(url);
     if(u.protocol!=='ws:'||!['localhost','127.0.0.1','[::1]'].includes(u.hostname)||u.username||u.password||u.search||u.hash||u.pathname!=='/depth')
       throw Error('Use a local ws://127.0.0.1:port/depth bridge');
-    this.disconnect();this.url=u.href;this.running=true;this.open();
+    this.disconnect();this.detailUnsupported=false;this.url=u.href;this.running=true;this.open();
   }
   open(){
     if(!this.running)return;
     this.state='connecting';this.note='Connecting';this.onChange();
-    const ws=this.ws=new WebSocket(this.url);ws.binaryType='arraybuffer';this.sequence=-1;
+    const ws=this.ws=new WebSocket(this.url);ws.binaryType='arraybuffer';this.sequence=-1;this.nextRgbAt=0;
     ws.onopen=()=>{if(this.ws!==ws)return;this.state='connected';this.note='Waiting for depth';this.request();this.onChange();};
     ws.onmessage=e=>{
       if(this.ws!==ws)return;
@@ -152,7 +157,7 @@ export class DepthClient{
         if(typeof e.data==='string'){
           const m=JSON.parse(e.data);
           if(m.type!=='status'||typeof m.message!=='string')throw Error('Invalid bridge status');
-          this.note=m.message.slice(0,250);this.frame=null;
+          this.note=m.message.slice(0,250);this.frame=null;this.cameraFrame=null;
           this.poll=setTimeout(()=>this.request(),150);
         }else{
           const f=decodeDepth(e.data);
@@ -160,28 +165,36 @@ export class DepthClient{
           this.sequence=f.sequence;f.receivedAt=performance.now();
           // Request round-trip is a conservative transport bound, not sensor-to-projector latency.
           f.ageBound=f.ageMs+Math.max(0,f.receivedAt-this.requestedAt);
-          this.frame=f;this.note=f.source==='synthetic'?'Synthetic depth':'Live depth';this.request();
+          this.frame=f;if(f.rgb)this.cameraFrame=f;
+          this.note=f.source==='synthetic'?'Synthetic depth':'Live depth';this.request();
         }
         this.onChange();
-      }catch(error){this.note=error.message;this.frame=null;ws.close(1002,'Invalid depth protocol');this.onChange();}
+      }catch(error){this.note=error.message;this.frame=null;this.cameraFrame=null;ws.close(1002,'Invalid depth protocol');this.onChange();}
     };
     ws.onerror=()=>{if(this.ws===ws){this.note='Depth bridge unavailable';this.onChange();}};
     ws.onclose=e=>{
       if(this.ws!==ws)return;
-      if(e.reason)this.note=e.reason==='Expected next request'?'Restart the USB bridge for camera preview':e.reason.slice(0,250);
-      this.ws=null;this.frame=null;this.state='offline';clearTimeout(this.timer);clearTimeout(this.poll);this.onChange();
+      if(e.reason==='Expected next request'&&this.wantDetail&&!this.detailUnsupported){
+        this.detailUnsupported=true;this.note='Update the USB bridge for full mesh detail';
+      }else if(e.reason)this.note=e.reason==='Expected next request'?'Restart the USB bridge for camera preview':e.reason.slice(0,250);
+      this.ws=null;this.frame=null;this.cameraFrame=null;this.state='offline';clearTimeout(this.timer);clearTimeout(this.poll);this.onChange();
       if(this.running)this.retry=setTimeout(()=>this.open(),2000);
     };
   }
   request(){
     if(this.ws?.readyState!==WebSocket.OPEN)return;
-    this.requestedAt=performance.now();this.ws.send(JSON.stringify({type:'next',rgb:this.wantRgb!==false}));
-    this.timer=setTimeout(()=>{this.note='Depth bridge timed out';this.frame=null;this.ws?.close();this.onChange();},1800);
+    this.requestedAt=performance.now();
+    const rgb=this.wantRgb!==false&&this.requestedAt>=this.nextRgbAt;
+    if(rgb)this.nextRgbAt=this.requestedAt+100;
+    if(this.wantRgb===false)this.cameraFrame=null;
+    this.ws.send(JSON.stringify({type:'next',rgb,...(this.wantDetail&&!this.detailUnsupported?{detail:true}:{})}));
+    this.timer=setTimeout(()=>{this.note='Depth bridge timed out';this.frame=null;this.cameraFrame=null;this.ws?.close();this.onChange();},1800);
   }
-  fresh(now=performance.now()){return !!this.frame&&this.state==='connected'&&now-this.frame.receivedAt+this.frame.ageBound<500;}
+  age(now=performance.now()){return this.frame?now-this.frame.receivedAt+this.frame.ageBound:Infinity;}
+  fresh(now=performance.now()){return !!this.frame&&this.state==='connected'&&this.age(now)<500;}
   disconnect(){
     this.running=false;clearTimeout(this.retry);clearTimeout(this.timer);clearTimeout(this.poll);
-    const ws=this.ws;this.ws=null;ws?.close();this.frame=null;this.state='offline';this.note='Disconnected';this.onChange();
+    const ws=this.ws;this.ws=null;ws?.close();this.frame=null;this.cameraFrame=null;this.state='offline';this.note='Disconnected';this.onChange();
   }
 }
 
@@ -190,12 +203,27 @@ precision highp float;
 precision highp int;
 uniform sampler2D depthTex;
 uniform sampler2D validTex;
-uniform ivec2 size;
+uniform ivec2 size,fullSize;
+uniform int mode,stepSize;
 uniform vec4 intrinsics;
 uniform vec4 row0,row1,row2;
 uniform float nearZ,farZ,edge;
+uniform vec3 center;
+uniform vec2 orbit,viewScale;
+uniform float viewDepth;
 flat out float accepted;
+out vec2 uv;
+out vec3 viewPoint;
 ivec2 corner(int id){return id==0?ivec2(0,0):id==1?ivec2(1,0):id==2?ivec2(0,1):ivec2(1,1);}
+vec4 pointAt(ivec2 p,float d){
+  vec2 pixel=vec2(p*stepSize);
+  return vec4((pixel-intrinsics.zw)*d/intrinsics.xy,d,1.);
+}
+vec3 rotateView(vec3 p){
+  float cy=cos(orbit.x),sy=sin(orbit.x),cx=cos(orbit.y),sx=sin(orbit.y);
+  vec3 q=vec3(cy*p.x+sy*p.z,p.y,-sy*p.x+cy*p.z);
+  return vec3(q.x,cx*q.y-sx*q.z,sx*q.y+cx*q.z);
+}
 void main(){
   int cell=gl_VertexID/6,vertex=gl_VertexID%6;
   ivec2 base=ivec2(cell%(size.x-1),cell/(size.x-1));
@@ -205,18 +233,50 @@ void main(){
   float lo=min(d0,min(d1,d2)),hi=max(d0,max(d1,d2));
   float v=min(texelFetch(validTex,p0,0).r,min(texelFetch(validTex,p1,0).r,texelFetch(validTex,p2,0).r));
   accepted=float(lo>=nearZ&&hi<=farZ&&hi-lo<=edge&&v>.5);
+  vec4 q0=pointAt(p0,d0),q1=pointAt(p1,d1),q2=pointAt(p2,d2);
+  if(mode!=2&&min(dot(row2,q0),min(dot(row2,q1),dot(row2,q2)))<=.000001)accepted=0.;
   ivec2 pixel=vertex%3==0?p0:vertex%3==1?p1:p2;
-  float d=texelFetch(depthTex,pixel,0).r;
-  vec4 point=vec4((vec2(pixel)-intrinsics.zw)*d/intrinsics.xy,d,1.);
+  vec4 point=vertex%3==0?q0:vertex%3==1?q1:q2;
+  uv=(vec2(pixel*stepSize)+vec2(.5))/vec2(fullSize);
+  viewPoint=rotateView(point.xyz-center);
+  if(mode==2){
+    gl_Position=vec4(viewPoint.x*viewScale.x,-viewPoint.y*viewScale.y,viewPoint.z*viewDepth,1.);
+    return;
+  }
   float w=dot(row2,point);
   if(w<=.000001){accepted=0.;gl_Position=vec4(2.,2.,0.,1.);}
   else gl_Position=vec4(2.*dot(row0,point)-w,w-2.*dot(row1,point),0.,w);
 }`;
 const FRAGMENT=`#version 300 es
 precision highp float;
+precision highp int;
 flat in float accepted;
+in vec2 uv;
+in vec3 viewPoint;
+uniform sampler2D imageTex;
+uniform int mode,hasImage;
+uniform vec4 textureTransform;
 out vec4 color;
-void main(){if(accepted<.5)discard;color=vec4(1.);}`;
+void main(){
+  if(accepted<.5)discard;
+  gl_FragDepth=gl_FragCoord.z;
+  if(mode==0){color=vec4(1.);return;}
+  vec2 p=uv-vec2(.5)-textureTransform.yz;
+  float c=cos(textureTransform.w),s=sin(textureTransform.w);
+  p=mat2(c,-s,s,c)*p/textureTransform.x+vec2(.5);
+  bool outside=any(lessThan(p,vec2(0.)))||any(greaterThan(p,vec2(1.)));
+  // Transparent artwork still belongs to an opaque physical surface and must write depth.
+  vec4 texel=hasImage==0?vec4(.55,.72,.84,1.):outside?vec4(0.):texture(imageTex,p);
+  if(mode==2){
+    vec3 n=normalize(cross(dFdx(viewPoint),dFdy(viewPoint)));
+    float light=.3+.7*abs(dot(n,normalize(vec3(.35,-.5,-1.))));
+    texel.rgb*=light;
+  }else{
+    float w=1./gl_FragCoord.w;
+    gl_FragDepth=w/(1.+w);
+  }
+  color=texel;
+}`;
 export class DepthRenderer{
   constructor(){
     this.canvas=document.createElement('canvas');const gl=this.gl=this.canvas.getContext('webgl2',{alpha:true,antialias:false,preserveDrawingBuffer:true});
@@ -229,17 +289,18 @@ export class DepthRenderer{
     const vs=shader(gl.VERTEX_SHADER,VERTEX),fs=shader(gl.FRAGMENT_SHADER,FRAGMENT),p=this.program=gl.createProgram();
     gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
-    this.uniforms=Object.fromEntries(['depthTex','validTex','size','intrinsics','row0','row1','row2','nearZ','farZ','edge'].map(k=>[k,gl.getUniformLocation(p,k)]));
-    this.textures=[gl.createTexture(),gl.createTexture()];this.key='';this.background=null;
+    this.uniforms=Object.fromEntries(['depthTex','validTex','imageTex','size','fullSize','mode','stepSize','intrinsics','row0','row1','row2','nearZ','farZ','edge','center','orbit','viewScale','viewDepth','hasImage','textureTransform'].map(k=>[k,gl.getUniformLocation(p,k)]));
+    this.textures=[gl.createTexture(),gl.createTexture(),gl.createTexture()];this.key='';this.background=null;
     this.valid=null;this.raw=null;this.preview=document.createElement('canvas');
-    this.mask=document.createElement('canvas');this.image=document.createElement('canvas');
+    this.mask=document.createElement('canvas');this.image=document.createElement('canvas');this.meshPreview=document.createElement('canvas');
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.lost=true;});
   }
-  capture(f){this.background={key:depthKey(f),depth:f.depth.slice()};this.key='';}
+  capture(f){this.background={key:depthKey(f),width:f.width,height:f.height,depth:f.depth.slice()};this.key='';}
   clearBackground(){this.background=null;this.key='';}
   validity(f,s){
     const n=f.depth.length;if(this.valid?.length!==n)this.valid=new Uint8Array(n);
-    const bg=this.background&&depthMatches(f,this.background.key)?this.background.depth:null;
+    const bg=this.background&&this.background.width===f.width&&this.background.height===f.height&&
+      depthMatches(f,this.background.key)?this.background.depth:null;
     for(let i=0;i<n;i++){
       const d=f.depth[i];let ok=d>=s.near&&d<=s.far;
       if(s.isolation==='person')ok=ok&&!!f.mask&&f.mask[i]>127;
@@ -263,48 +324,126 @@ export class DepthRenderer{
     }
     ctx.putImageData(pixels,0,0);return c;
   }
-  render(f,s,width,height){
+  render(f,s,width,height,{mode=0,texture=null,geometry=null,view=null}={}){
     const gl=this.gl,u=this.uniforms;
     if(this.lost||gl.isContextLost())throw Error('Depth graphics context lost; reload to restore');
     if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;this.key='';}
-    const key=[depthKey(f),f.sequence,s.near,s.far,s.edge,s.isolation,s.difference,JSON.stringify(s.calibration.matrix)].join('|');
-    if(key===this.key)return this.canvas;this.key=key;
-    gl.viewport(0,0,width,height);gl.disable(gl.DITHER);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);
-    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.useProgram(this.program);
-    const valid=this.validity(f,s);
+    const key=mode===0?[depthKey(f),f.sequence,s.near,s.far,s.edge,s.isolation,s.difference,JSON.stringify(s.calibration.matrix)].join('|'):'';
+    if(key&&key===this.key)return this.canvas;this.key='';
+    gl.viewport(0,0,width,height);gl.disable(gl.DITHER);gl.disable(gl.BLEND);
+    if(mode===0)gl.disable(gl.DEPTH_TEST);else{gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LESS);gl.depthMask(true);}
+    gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(this.program);
+    const valid=geometry?geometry.valid:this.validity(f,s);
+    const gw=geometry?geometry.width:f.width,gh=geometry?geometry.height:f.height;
+    const depth=geometry?geometry.depth:f.depth;
     for(let i=0;i<2;i++){
       gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,this.textures[i]);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-      gl.texImage2D(gl.TEXTURE_2D,0,i?gl.R8:gl.R32F,f.width,f.height,0,gl.RED,i?gl.UNSIGNED_BYTE:gl.FLOAT,i?valid:f.depth);
+      gl.texImage2D(gl.TEXTURE_2D,0,i?gl.R8:gl.R32F,gw,gh,0,gl.RED,i?gl.UNSIGNED_BYTE:gl.FLOAT,i?valid:depth);
     }
-    gl.uniform1i(u.depthTex,0);gl.uniform1i(u.validTex,1);gl.uniform2i(u.size,f.width,f.height);
+    if(texture){
+      gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,this.textures[2]);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture);
+    }
+    gl.uniform1i(u.depthTex,0);gl.uniform1i(u.validTex,1);gl.uniform1i(u.imageTex,2);
+    gl.uniform1i(u.mode,mode);gl.uniform1i(u.hasImage,texture?1:0);
+    gl.uniform2i(u.size,gw,gh);gl.uniform2i(u.fullSize,f.width,f.height);gl.uniform1i(u.stepSize,geometry?geometry.step:1);
     gl.uniform4f(u.intrinsics,f.fx,f.fy,f.cx,f.cy);
-    for(let i=0;i<3;i++)gl.uniform4fv(u['row'+i],s.calibration.matrix.slice(i*4,i*4+4));
+    if(mode!==2)for(let i=0;i<3;i++)gl.uniform4fv(u['row'+i],s.calibration.matrix.slice(i*4,i*4+4));
     gl.uniform1f(u.nearZ,s.near);gl.uniform1f(u.farZ,s.far);gl.uniform1f(u.edge,s.edge);
-    gl.drawArrays(gl.TRIANGLES,0,(f.width-1)*(f.height-1)*6);
+    const scale=Number.isFinite(s.textureScale)&&s.textureScale>0?s.textureScale:1;
+    gl.uniform4f(u.textureTransform,scale,Number.isFinite(s.textureX)?s.textureX:0,Number.isFinite(s.textureY)?s.textureY:0,
+      (Number.isFinite(s.textureRotation)?s.textureRotation:0)*Math.PI/180);
+    if(view){
+      gl.uniform3fv(u.center,view.center);gl.uniform2f(u.orbit,view.yaw*Math.PI/180,view.pitch*Math.PI/180);
+      gl.uniform2f(u.viewScale,view.scaleX,view.scaleY);gl.uniform1f(u.viewDepth,view.depth);
+    }
+    gl.drawArrays(gl.TRIANGLES,0,(gw-1)*(gh-1)*6);
     if(gl.getError()!==gl.NO_ERROR)throw Error('Depth projection GPU error');
+    this.key=key;
     return this.canvas;
   }
   apply(ctx,f,s,width,height,{transparent=false}={}){
     let source=this.render(f,s,width,height);
-    // Erode the projected mask rather than blurring light onto the background.
-    const r=Math.round(s.inset);
+    source=this.insetMask(source,s.inset,width,height);
+    const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+    const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(ctx.canvas,0,0);
+    x.globalCompositeOperation='destination-in';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
+    this.composite(ctx,c,width,height,transparent);
+  }
+  insetMask(source,inset,width,height){
+    const r=Math.max(0,Math.round(inset)||0);
     if(r){
       const c=this.mask;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
       const x=c.getContext('2d');x.clearRect(0,0,width,height);x.globalCompositeOperation='source-over';x.drawImage(source,0,0);
       x.globalCompositeOperation='destination-in';
-      for(const [dx,dy] of [[r,0],[-r,0],[0,r],[0,-r]])x.drawImage(source,dx,dy);
+      for(const [dx,dy] of [[r,0],[-r,0],[0,r],[0,-r]]){
+        x.drawImage(source,dx,dy);
+        if(dx>0)x.clearRect(0,0,dx,height);
+        if(dx<0)x.clearRect(width+dx,0,-dx,height);
+        if(dy>0)x.clearRect(0,0,width,dy);
+        if(dy<0)x.clearRect(0,height+dy,width,-dy);
+      }
       x.globalCompositeOperation='source-over';source=c;
     }
-    const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
-    const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(ctx.canvas,0,0);
-    x.globalCompositeOperation='destination-in';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
+    return source;
+  }
+  composite(ctx,c,width,height,transparent){
     ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
     if(transparent)ctx.clearRect(0,0,width,height);
     else{ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);}
     ctx.drawImage(c,0,0);
+  }
+  applyMesh(ctx,f,s,width,height,{transparent=false}={}){
+    const source=this.render(f,s,width,height,{mode:1,texture:ctx.canvas});
+    const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+    const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
+    if(Math.round(s.inset)){
+      const mask=this.insetMask(this.render(f,s,width,height),s.inset,width,height);
+      x.globalCompositeOperation='destination-in';x.drawImage(mask,0,0);x.globalCompositeOperation='source-over';
+    }
+    this.composite(ctx,c,width,height,transparent);
+  }
+  // Pool small blocks conservatively: holes and discontinuities must not become preview surfaces.
+  previewGeometry(f,s){
+    const step=Math.max(1,Math.min(Math.ceil(Math.max(f.width,f.height)/160),f.width-1,f.height-1));
+    const width=Math.ceil(f.width/step),height=Math.ceil(f.height/step),n=width*height;
+    const depth=new Float32Array(n),valid=new Uint8Array(n),input=this.validity(f,s);
+    const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      let lo=Infinity,hi=-Infinity,ok=true;
+      for(let py=y*step;py<Math.min((y+1)*step,f.height);py++)
+        for(let px=x*step;px<Math.min((x+1)*step,f.width);px++){
+          const i=py*f.width+px,d=f.depth[i];
+          if(!input[i])ok=false;
+          else{lo=Math.min(lo,d);hi=Math.max(hi,d);}
+        }
+      const i=y*width+x,d=f.depth[y*step*f.width+x*step];depth[i]=d;
+      if(!ok||hi-lo>s.edge)continue;
+      valid[i]=255;
+      const p=[(x*step-f.cx)*d/f.fx,(y*step-f.cy)*d/f.fy,d];
+      for(let k=0;k<3;k++){min[k]=Math.min(min[k],p[k]);max[k]=Math.max(max[k],p[k]);}
+    }
+    const center=min[0]===Infinity?[0,0,(s.near+s.far)/2]:min.map((v,i)=>(v+max[i])/2);
+    const radius=min[0]===Infinity?1:Math.max(.01,Math.hypot(...min.map((v,i)=>(max[i]-v)/2)));
+    return {width,height,step,depth,valid,center,radius};
+  }
+  drawMeshPreview(f,s,{width=360,height=270,yaw=15,pitch=-10,distance=1,texture=null}={}){
+    width=Math.max(1,Math.round(width));height=Math.max(1,Math.round(height));
+    const geometry=this.previewGeometry(f,s),aspect=width/height;
+    const zoom=Number.isFinite(distance)&&distance>0?distance:1;
+    const half=geometry.radius*zoom/.9,view={center:geometry.center,yaw:Number.isFinite(yaw)?yaw:15,
+      pitch:Number.isFinite(pitch)?pitch:-10,scaleX:1/(half*Math.max(1,aspect)),
+      scaleY:1/(half*Math.max(1,1/aspect)),depth:1/(geometry.radius*2)};
+    const source=this.render(f,s,width,height,{mode:2,texture,geometry,view});
+    const c=this.meshPreview;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+    const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
+    return c;
   }
   dispose(){for(const texture of this.textures)this.gl.deleteTexture(texture);this.gl.deleteProgram(this.program);this.gl.getExtension('WEBGL_lose_context')?.loseContext();}
 }

@@ -18,6 +18,7 @@ from websockets.exceptions import ConnectionClosed
 HOST, PORT, PATH = "127.0.0.1", 7862, "/depth"
 MAX_DIMENSION = 1024
 MAX_PIXELS = 262144
+MAX_DETAIL_PIXELS = 1048576
 MAX_CLIENTS = 4
 MAX_FRAME_AGE = 1.0
 MAX_CONTROL_BYTES = 1024
@@ -36,9 +37,9 @@ class Frame:
     rgb: np.ndarray | None = None
 
 
-def validate_dimensions(width, height):
+def validate_dimensions(width, height, detail=False):
     if not (2 <= width <= MAX_DIMENSION and 2 <= height <= MAX_DIMENSION
-            and width * height <= MAX_PIXELS):
+            and width * height <= (MAX_DETAIL_PIXELS if detail else MAX_PIXELS)):
         raise ValueError(f"depth dimensions {width}x{height} out of bounds")
 
 
@@ -46,14 +47,14 @@ class EmptyFrame(ValueError):
     pass
 
 
-def decimation(width, height):
+def decimation(width, height, detail=False):
     """Smallest integer stride that fits a valid source frame in the stream bounds."""
     if not (2 <= width <= MAX_SOURCE_DIMENSION and 2 <= height <= MAX_SOURCE_DIMENSION):
         raise ValueError(f"depth dimensions {width}x{height} out of bounds")
     step = 1
     while True:
         w, h = -(-width // step), -(-height // step)
-        if w <= MAX_DIMENSION and h <= MAX_DIMENSION and w * h <= MAX_PIXELS:
+        if w <= MAX_DIMENSION and h <= MAX_DIMENSION and w * h <= (MAX_DETAIL_PIXELS if detail else MAX_PIXELS):
             return step
         step += 1
 
@@ -79,7 +80,7 @@ def record3d_frame(session, arrived):
     if depth.size == 0:
         raise EmptyFrame("waiting for Record3D depth data")
     h, w = depth.shape
-    step = decimation(w, h)
+    step = decimation(w, h, detail=True)
     rgb = session.get_rgb_frame()  # SDK exposes RGB dimensions only via this copy.
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError("invalid RGB frame")
@@ -259,9 +260,17 @@ class Record3D:
             self.stop_event.wait(2)
 
 
-def encode(frame, now=None, include_rgb=False):
+def encode(frame, now=None, include_rgb=False, detail=False):
     h, w = frame.depth.shape
-    validate_dimensions(w, h)
+    validate_dimensions(w, h, detail=True)
+    if frame.mask is not None and frame.mask.shape != (h, w):
+        raise ValueError("mask dimensions do not match depth")
+    step = decimation(w, h, detail=detail)
+    if step > 1:
+        frame = Frame(frame.source, frame.depth[::step, ::step],
+                      tuple(v / step for v in frame.intrinsics), frame.arrived,
+                      frame.sequence, None if frame.mask is None else frame.mask[::step, ::step], frame.rgb)
+        h, w = frame.depth.shape
     header = dict(version=1, source=frame.source, width=w, height=h,
                   fx=frame.intrinsics[0], fy=frame.intrinsics[1],
                   cx=frame.intrinsics[2], cy=frame.intrinsics[3],
@@ -335,8 +344,9 @@ class Bridge:
                     await websocket.close(1007, "Invalid JSON")
                     return
                 if (not isinstance(request, dict) or request.get("type") != "next"
-                        or not set(request).issubset({"type", "rgb"})
-                        or not isinstance(request.get("rgb", False), bool)):
+                        or not set(request).issubset({"type", "rgb", "detail"})
+                        or not isinstance(request.get("rgb", False), bool)
+                        or not isinstance(request.get("detail", False), bool)):
                     await websocket.close(1008, "Expected next request")
                     return
                 deadline = time.monotonic() + 1
@@ -345,7 +355,8 @@ class Bridge:
                     now = time.monotonic()
                     if (frame is not None and frame.sequence > last_sequence
                             and now - frame.arrived <= MAX_FRAME_AGE):
-                        await websocket.send(encode(frame, now, include_rgb=request.get("rgb", False)))
+                        await websocket.send(encode(frame, now, include_rgb=request.get("rgb", False),
+                                                    detail=request.get("detail", False)))
                         last_sequence = frame.sequence
                         break
                     if now >= deadline:

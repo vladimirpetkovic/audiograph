@@ -140,6 +140,11 @@ function depthFor(id){
   if(!state.mapping?.surfaces.some(s=>s.id===id&&s.kind==='depth'))throw Error('Missing live depth surface');
   if(!depthInputs.has(id))depthInputs.set(id,new DepthInput({
     client:depthSource,getSettings:()=>state.mapping?.surfaces.find(s=>s.id===id)?.depth,
+    getTexture:()=>{
+      const s=state.mapping?.surfaces.find(s=>s.id===id);
+      return s?.source==='ai'?aiTexOf(s):s?.source==='all'?(state.mapping.on?program:preview):
+        mappingLayerImages.get(state.layers[s?.source-1]?.id)||null;
+    },
     edit:(depth,label)=>mapEdit(m=>{const s=m.surfaces.find(s=>s.id===id);if(!s)throw Error('Missing live depth surface');s.depth=depth;},label),
     message,onConnect:resetDepthSession,onDisconnect:resetDepthSession,
     onCalibrate:()=>{for(const [key,d] of depthInputs)if(key!==id)d.cancel();}
@@ -1886,7 +1891,12 @@ function drawFrame(time,dt){
     depthRender:(ctx,s,img,w,h)=>depthFor(s.id).renderSurface(ctx,s,img,w,h,{offline:exporting,projectors:state.mapping?.projectors?.count??1})});
   dissolveDraw(paused?0:dt);
   for(const d of depthInputs.values()){if(!d.settings().enabled&&!d.calibrating)d.reason='';d.updatePreview();d.update();}
-  depthSource.wantRgb=[...depthInputs.values()].some(d=>d.dialog?.open||d.preview?.isConnected&&d.preview.getClientRects().length>0);
+  depthSource.wantRgb=[...depthInputs.values()].some(d=>d.calibrating||!d.settings().enabled&&
+    !['mesh','depth'].includes(localStorage.getItem('agpro.depth.previewMode'))&&
+    (d.dialog?.open||d.preview?.isConnected&&d.preview.getClientRects().length>0));
+  depthSource.wantDetail=[...depthInputs.values()].some(d=>
+    d.settings().mapping==='mesh'&&(d.settings().enabled||d.calibrating)||
+    d.previewMode()==='mesh'&&(d.dialog?.open||d.preview?.isConnected&&d.preview.getClientRects().length>0));
   depthCalibrating()?.output(previewCtx,WIDTH,HEIGHT,{offline:exporting,projectors:state.mapping?.projectors?.count??1});
   if(paused&&depthActive())blackout.level=blackout.on?1:0;
   else blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
@@ -5218,7 +5228,11 @@ window.pro={
   depth:{connect:url=>{const d=selectedDepth(true);if(url)d.url=url;d.connect();},
     disconnect:()=>{resetDepthSession();depthSource.disconnect();},
     status:()=>({state:depthSource.state,note:depthSource.note,fresh:depthSource.fresh(),reason:selectedDepth()?.reason||'',source:depthSource.frame?.source,
-      camera:depthSource.frame?.rgb?{width:depthSource.frame.rgb.width,height:depthSource.frame.rgb.height}:null,
+      ageMs:Number.isFinite(depthSource.age())?Math.round(depthSource.age()):null,cameraPaused:depthSource.wantRgb===false,
+      previewMode:selectedDepth()?.previewMode()||null,meshView:selectedDepth()?{...selectedDepth().meshView}:null,
+      detailRequested:!!depthSource.wantDetail&&!depthSource.detailUnsupported,
+      detailUnsupported:!!depthSource.detailUnsupported,
+      camera:depthSource.cameraFrame?.rgb?{width:depthSource.cameraFrame.rgb.width,height:depthSource.cameraFrame.rgb.height}:null,
       calibrationPoint:selectedDepth()?.calibrating?selectedDepth().pointIndex()+1:null,sampledPoints:selectedDepth()?.calibrating?.points.length??0,
       sequence:depthSource.frame?.sequence,width:depthSource.frame?.width,height:depthSource.frame?.height,
       intrinsics:depthSource.frame?Object.fromEntries(['fx','fy','cx','cy'].map(k=>[k,depthSource.frame[k]])):null,
