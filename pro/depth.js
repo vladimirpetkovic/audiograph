@@ -290,24 +290,43 @@ export class DepthRenderer{
     gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     this.uniforms=Object.fromEntries(['depthTex','validTex','imageTex','size','fullSize','mode','stepSize','intrinsics','row0','row1','row2','nearZ','farZ','edge','center','orbit','viewScale','viewDepth','hasImage','textureTransform'].map(k=>[k,gl.getUniformLocation(p,k)]));
-    this.textures=[gl.createTexture(),gl.createTexture(),gl.createTexture()];this.key='';this.background=null;
+    this.textures=[gl.createTexture(),gl.createTexture(),gl.createTexture()];this.key='';this.background=null;this.backgroundRevision=0;
     this.valid=null;this.raw=null;this.preview=document.createElement('canvas');
-    this.mask=document.createElement('canvas');this.image=document.createElement('canvas');this.meshPreview=document.createElement('canvas');
+    this.mask=document.createElement('canvas');this.projectedMask=document.createElement('canvas');
+    this.image=document.createElement('canvas');this.meshPreview=document.createElement('canvas');
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.lost=true;});
   }
-  capture(f){this.background={key:depthKey(f),width:f.width,height:f.height,depth:f.depth.slice()};this.key='';}
-  clearBackground(){this.background=null;this.key='';}
+  capture(f){
+    this.background={key:depthKey(f),width:f.width,height:f.height,fx:f.fx,fy:f.fy,cx:f.cx,cy:f.cy,depth:f.depth.slice()};
+    this.backgroundRevision++;this.key='';
+  }
+  clearBackground(){this.background=null;this.backgroundRevision++;this.key='';}
+  backgroundFor(f){
+    const bg=this.background;if(!bg||!depthMatches(f,bg.key))return null;
+    if(bg.width===f.width&&bg.height===f.height)return bg.depth;
+    const key=depthKey(f);if(bg.resampledKey===key)return bg.resampled;
+    const depth=new Float32Array(f.depth.length);
+    // Sample the captured camera rays, not normalized pixels, across detail levels.
+    for(let y=0;y<f.height;y++)for(let x=0;x<f.width;x++){
+      const u=(x-f.cx)*bg.fx/f.fx+bg.cx,v=(y-f.cy)*bg.fy/f.fy+bg.cy;
+      if(u>=-.5&&v>=-.5&&u<=bg.width-.5&&v<=bg.height-.5)
+        depth[y*f.width+x]=bg.depth[Math.min(bg.height-1,Math.max(0,Math.round(v)))*bg.width+
+          Math.min(bg.width-1,Math.max(0,Math.round(u)))];
+    }
+    bg.resampledKey=key;bg.resampled=depth;return depth;
+  }
   validity(f,s){
+    const key=[depthKey(f),f.sequence,s.near,s.far,s.isolation,s.difference,this.backgroundRevision].join('|');
+    if(this.validFrame===f&&this.validKey===key)return this.valid;
     const n=f.depth.length;if(this.valid?.length!==n)this.valid=new Uint8Array(n);
-    const bg=this.background&&this.background.width===f.width&&this.background.height===f.height&&
-      depthMatches(f,this.background.key)?this.background.depth:null;
+    const bg=s.isolation==='background'?this.backgroundFor(f):null;
     for(let i=0;i<n;i++){
       const d=f.depth[i];let ok=d>=s.near&&d<=s.far;
       if(s.isolation==='person')ok=ok&&!!f.mask&&f.mask[i]>127;
       if(s.isolation==='background')ok=ok&&!!bg&&bg[i]>0&&bg[i]-d>=s.difference;
       this.valid[i]=ok?255:0;
     }
-    return this.valid;
+    this.validFrame=f;this.validKey=key;return this.valid;
   }
   drawPreview(f,s,{camera=false}={}){
     const w=camera?f.rgb.width:f.width,h=camera?f.rgb.height:f.height;
@@ -327,22 +346,28 @@ export class DepthRenderer{
   render(f,s,width,height,{mode=0,texture=null,geometry=null,view=null}={}){
     const gl=this.gl,u=this.uniforms;
     if(this.lost||gl.isContextLost())throw Error('Depth graphics context lost; reload to restore');
-    if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;this.key='';}
-    const key=mode===0?[depthKey(f),f.sequence,s.near,s.far,s.edge,s.isolation,s.difference,JSON.stringify(s.calibration.matrix)].join('|'):'';
-    if(key&&key===this.key)return this.canvas;this.key='';
+    const key=mode===0?[depthKey(f),f.sequence,width,height,s.near,s.far,s.edge,s.isolation,s.difference,
+      this.backgroundRevision,JSON.stringify(s.calibration.matrix)].join('|'):'';
+    if(key&&key===this.key&&this.maskFrame===f)return this.projectedMask;
+    if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}
     gl.viewport(0,0,width,height);gl.disable(gl.DITHER);gl.disable(gl.BLEND);
     if(mode===0)gl.disable(gl.DEPTH_TEST);else{gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LESS);gl.depthMask(true);}
     gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(this.program);
     const valid=geometry?geometry.valid:this.validity(f,s);
     const gw=geometry?geometry.width:f.width,gh=geometry?geometry.height:f.height;
     const depth=geometry?geometry.depth:f.depth;
+    const inputKey=geometry||this.validKey,uploaded=this.uploaded;
+    const upload=!uploaded||uploaded.depth!==depth||uploaded.valid!==valid||uploaded.key!==inputKey||uploaded.width!==gw||uploaded.height!==gh;
     for(let i=0;i<2;i++){
       gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,this.textures[i]);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-      gl.texImage2D(gl.TEXTURE_2D,0,i?gl.R8:gl.R32F,gw,gh,0,gl.RED,i?gl.UNSIGNED_BYTE:gl.FLOAT,i?valid:depth);
+      if(upload){
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+        gl.texImage2D(gl.TEXTURE_2D,0,i?gl.R8:gl.R32F,gw,gh,0,gl.RED,i?gl.UNSIGNED_BYTE:gl.FLOAT,i?valid:depth);
+      }
     }
+    if(upload)this.uploaded={depth,valid,key:inputKey,width:gw,height:gh};
     if(texture){
       gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,this.textures[2]);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -365,7 +390,11 @@ export class DepthRenderer{
     }
     gl.drawArrays(gl.TRIANGLES,0,(gw-1)*(gh-1)*6);
     if(gl.getError()!==gl.NO_ERROR)throw Error('Depth projection GPU error');
-    this.key=key;
+    if(mode===0){
+      const c=this.projectedMask;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+      const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(this.canvas,0,0);x.globalCompositeOperation='source-over';
+      this.key=key;this.maskFrame=f;return c;
+    }
     return this.canvas;
   }
   apply(ctx,f,s,width,height,{transparent=false}={}){

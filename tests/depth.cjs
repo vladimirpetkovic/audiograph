@@ -8,7 +8,8 @@ const server=http.createServer((req,res)=>{
 });
 const fixture={mode:'live',sequence:0,shift:0,distance:1,focus:false,lens:1,connections:0,requests:[]},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
 const matrix=[fx/width,0,cx/width,0,0,fy/height,cy/height,0,0,0,1,0];
-function packet(camera=true){
+function packet(camera=true,detail=false){
+  const scale=fixture.native?(detail?10:5):1,width=64*scale,height=48*scale,fx=48*scale,fy=48*scale,cx=32*scale,cy=24*scale;
   const hasMask=fixture.mode==='person',sequence=++fixture.sequence,focus=fixture.lens*(fixture.focus?1+(sequence%2)*.005:1),
     head={version:1,source:'fixture',width,height,fx:fx*focus,fy:fy*focus,cx,cy,sequence,ageMs:fixture.mode==='stale'?900:0,mask:hasMask,
       ...(camera?{rgb:{width:128,height:96}}:{})};
@@ -16,8 +17,8 @@ function packet(camera=true){
   const n=width*height,buffer=Buffer.alloc(4+Buffer.byteLength(json)+n*(hasMask?5:4)+(camera?128*96*3:0));buffer.writeUInt32LE(Buffer.byteLength(json),0);buffer.write(json,4);
   const offset=4+Buffer.byteLength(json);
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const person=((x-32-fixture.shift)/14)**2+((y-26)/17)**2<1;
-    buffer.writeFloatLE(fixture.mode==='invalid'||fixture.mode==='hole'&&Math.abs(x-32)<3&&Math.abs(y-24)<3?0:
+    const person=((x/scale-32-fixture.shift)/14)**2+((y/scale-26)/17)**2<1;
+    buffer.writeFloatLE(fixture.mode==='invalid'||fixture.mode==='hole'&&Math.abs(x/scale-32)<3&&Math.abs(y/scale-24)<3?0:
       fixture.mode==='calibration'?fixture.distance:fixture.mode==='empty'?4:person?2:4,offset+(y*width+x)*4);
     if(hasMask)buffer[offset+n*4+y*width+x]=person?255:0;
   }
@@ -33,7 +34,7 @@ sockets.on('connection',ws=>{fixture.connections++;ws.on('message',message=>{
   const request=JSON.parse(message),camera=request.rgb===true;
   if(fixture.rejectDetail&&request.detail){ws.close(1008,'Expected next request');return;}
   fixture.requests.push({camera,detail:request.detail===true,time:Date.now()});
-  setTimeout(()=>{if(ws.readyState===1)ws.send(fixture.mode==='malformed'?Buffer.alloc(8):packet(camera));},25);
+  setTimeout(()=>{if(ws.readyState===1)ws.send(fixture.mode==='malformed'?Buffer.alloc(8):packet(camera,request.detail===true));},25);
 });});
 const scene={format:'audiograph-pro',version:21,settings:{background:'#40b070',ground:{enabled:false}},layers:[
   {id:'L',name:'Test',visible:true,opacity:1,blend:'source-over',nodes:[{id:'out',type:'output',props:{},x:0,y:0}],edges:[]}]};
@@ -160,6 +161,42 @@ async function pixels(page,coordinates){
     assert.ok(geometry.stroke[0]>0);assert.deepEqual(geometry.insetStroke,geometry.stroke,'Geometry inset must not erase thin artwork');
     assert.deepEqual(geometry.nativeMesh[2],[0,255,0,255],'Native-resolution geometry must project correctly');
     console.log('PASS: real mesh texture reprojection, placement, transparent bounds and independent 3D orbit');
+    const cached=await page.evaluate(async()=>{
+      const {DepthRenderer,cleanDepth}=await import('./depth.js'),r=new DepthRenderer(),f={
+        source:'cached-native',width:640,height:480,fx:640,fy:480,cx:320,cy:240,sequence:1,mask:null,
+        depth:new Float32Array(640*480).fill(2)};
+      const c=document.createElement('canvas');c.width=128;c.height=96;const x=c.getContext('2d');
+      const s={...cleanDepth(),near:.1,far:3,inset:1,calibration:{matrix:[1,0,.5,0,0,1,.5,0,0,0,1,0]}};
+      let uploads=0,draws=0,nearReads=0;Object.defineProperty(s,'near',{get:()=>{nearReads++;return .1;}});
+      const tex=r.gl.texImage2D.bind(r.gl),draw=r.gl.drawArrays.bind(r.gl);
+      r.gl.texImage2D=(...args)=>{if(args[2]===r.gl.R32F)uploads++;return tex(...args);};
+      r.gl.drawArrays=(...args)=>{draws++;return draw(...args);};
+      const paint=color=>{x.clearRect(0,0,128,96);x.fillStyle=color;x.fillRect(0,0,128,96);r.applyMesh(x,f,s,128,96,{transparent:true});
+        return [...x.getImageData(64,48,1,1).data];};
+      paint('#f00');const first={uploads,draws};nearReads=0;
+      const green=paint('#0f0'),repeat={uploads,draws,nearReads};
+      r.drawMeshPreview(f,s,{texture:c});const restored=paint('#0f0'),afterPreview={uploads,draws};
+      const clipped=(()=>{x.fillRect(0,0,128,96);r.applyMesh(x,f,{...s,near:2.5},128,96,{transparent:true});
+        return x.getImageData(64,48,1,1).data[3];})();
+      const coarse={...f,width:320,height:240,fx:320,fy:240,cx:160,cy:120,depth:new Float32Array(320*240).fill(3)};
+      r.capture(coarse);const backgroundSettings={...s,isolation:'background'};
+      const up=r.validity(f,backgroundSettings).every(v=>v===255);
+      r.capture({...f,depth:new Float32Array(f.depth.length).fill(3)});
+      const down=r.validity({...coarse,depth:new Float32Array(coarse.depth.length).fill(2)},backgroundSettings).every(v=>v===255);
+      r.capture(f);const recapture=r.validity(f,backgroundSettings).every(v=>v===0);
+      const unmatched=r.backgroundFor({...f,source:'other-camera'})===null;
+      r.capture({...f,depth:new Float32Array(f.depth.length).fill(3)});
+      const beforeClear=r.validity(f,backgroundSettings).every(v=>v===255);
+      r.clearBackground();const cleared=beforeClear&&r.validity(f,backgroundSettings).every(v=>v===0);
+      r.dispose();return {first,repeat,green,restored,afterPreview,clipped,up,down,recapture,cleared,unmatched};
+    });
+    assert.deepEqual(cached.first,{uploads:1,draws:2});
+    assert.equal(cached.repeat.uploads,1);assert.equal(cached.repeat.draws,3);assert.ok(cached.repeat.nearReads<20,'Unchanged validity must not rescan pixels');
+    assert.deepEqual(cached.green,[0,255,0,255]);assert.deepEqual(cached.restored,cached.green);
+    assert.equal(cached.afterPreview.uploads,3,'Projection restores native textures after reduced-detail inspection');
+    assert.equal(cached.afterPreview.draws,5,'Inspection and artwork changes must not rerender the cached inset mask');
+    assert.equal(cached.clipped,0);assert.ok(cached.up&&cached.down&&cached.recapture&&cached.cleared&&cached.unmatched);
+    console.log('PASS: cached geometry and inset masks, live artwork, preview restoration and resolution-independent backgrounds');
     const bridgeURL=`ws://127.0.0.1:${server.address().port}/depth`;
     fixture.rejectDetail=true;
     await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
@@ -404,6 +441,28 @@ async function pixels(page,coordinates){
     await page.evaluate(()=>pro.depth.calibrate());await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null,'Escape exits calibration cleanly');
     console.log('PASS: enlarged RGB view, camera/depth switching, Back, individual-point recovery and clean cancellation');
+    fixture.native=true;fixture.focus=false;fixture.mode='empty';
+    await page.evaluate(({matrix,points,url})=>{
+      localStorage.setItem('agpro.depth.previewMode','depth');
+      pro.depth.settings({mapping:'mesh',enabled:false,isolation:'background',near:.4,far:5,inset:1,
+        calibration:{key:pro.depth.status().key,aspect:16/9,matrix,rms:0,points}});
+      pro.depth.connect(url);
+    },{matrix,points:math.pairs,url:bridgeURL});
+    await page.waitForFunction(()=>pro.depth.status().fresh&&pro.depth.status().width===320);
+    await page.evaluate(()=>pro.depth.captureRoom());
+    fixture.mode='live';await page.waitForTimeout(150);await page.evaluate(()=>pro.depth.settings({enabled:true}));
+    await page.waitForFunction(()=>pro.depth.status().fresh&&pro.depth.status().width===640&&pro.depth.status().reason==='');
+    assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Capturing before native mesh projection must not blank output');
+    await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
+    await page.locator('[data-map-cat="surface"] [data-property="depthView"] [data-value="mesh"]').click();
+    await page.evaluate(()=>pro.depth.settings({mapping:'mask'}));fixture.mode='empty';await page.waitForTimeout(150);
+    await page.evaluate(()=>pro.depth.captureRoom());fixture.mode='live';await page.waitForTimeout(150);
+    assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255]);
+    await page.locator('[data-map-cat="surface"] [data-property="depthView"] [data-value="depth"]').click();
+    await page.waitForFunction(()=>pro.depth.status().fresh&&pro.depth.status().width===320&&pro.depth.status().reason==='');
+    assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Changing inspection detail must not invalidate Mask projection');
+    await page.evaluate(()=>pro.depth.disconnect());fixture.native=false;
+    console.log('PASS: capture-before-projection and Mesh/Depth inspection changes preserve native/legacy background isolation');
     fixture.mode='live';
     if(process.env.AUDIOGRAPH_DEPTH_URL){
       await page.evaluate(url=>pro.depth.connect(url),process.env.AUDIOGRAPH_DEPTH_URL);

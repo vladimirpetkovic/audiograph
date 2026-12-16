@@ -270,8 +270,8 @@ export class DepthInput{
       }
       else if(!s.calibration||!depthMatches(f,s.calibration.key)||Math.abs(width/height-s.calibration.aspect)>.001)this.reason='Projection blanked: recalibrate this camera/output';
       else if(s.isolation==='person'&&!f.mask)this.reason='Projection blanked: provider has no person mask';
-      else if(s.isolation==='background'&&(!this.renderer?.background||!depthMatches(f,this.renderer.background.key)||
-        this.renderer.background.depth.length!==f.depth.length))this.reason='Projection blanked: capture the empty room';
+      else if(s.isolation==='background'&&(!this.renderer?.background||!depthMatches(f,this.renderer.background.key)))
+        this.reason='Projection blanked: capture the empty room';
       if(this.reason)black();
       else try{
         if(s.mapping==='mesh')this.graphics().applyMesh(ctx,f,s,width,height,{transparent});
