@@ -62,10 +62,15 @@ export class DepthInput{
     if(this.restartButton)this.restartButton.textContent=this.calibrating?'Restart':'Calibrate';
   }
   begin(width,height,projectors=1){
-    if(projectors!==1)throw Error('Live depth requires one projector');
-    if(!this.client.fresh())throw Error('Connect a fresh depth stream first');
+    try{
+      if(projectors!==1)throw Error('Live depth requires one projector');
+      if(!this.client.fresh())throw Error('Connect a fresh depth stream first');
+      this.onCalibrate();
+    }catch(error){
+      this.calibrationError=error.message;if(this.calibrating)this.calibrating.error=error.message;
+      this.update();throw error;
+    }
     this.client.wantRgb=true;this.client.nextRgbAt=0;
-    this.onCalibrate();
     this.calibrating={points:[],key:depthKey(this.client.frame),aspect:width/height,error:'',retry:null};this.calibrationError='';
     this.reason='';this.message('Align a matte target with each cross; use at least three different distances');
     this.openPreview(width,height,projectors);
@@ -212,7 +217,7 @@ export class DepthInput{
       const b=ui.el('button','mbtn',label);b.type='button';b.dataset.property=property;b.onclick=()=>{try{fn();}catch(error){this.message(error.message,true);}};actions.append(b);return b;
     };
     button('Show output','depthShowOutput',()=>{
-      this.onProjector();if(this.calibrating)this.calibrating.error='';this.reason='';this.update();
+      this.onProjector();if(this.calibrating)this.calibrating.error='';this.calibrationError='';this.reason='';this.update();
     }).title='Move the output window to the projector and double-click for fullscreen';
     this.backButton=button('Back','depthBack',()=>{if(this.calibrating){this.calibrating.points.pop();this.calibrating.retry=null;this.calibrating.error='';this.update();}});
     this.restartButton=button(this.calibrating?'Restart':'Calibrate','depthRestart',()=>this.begin(width,height,projectors));

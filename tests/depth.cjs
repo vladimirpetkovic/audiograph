@@ -229,12 +229,12 @@ async function pixels(page,coordinates){
     await page.evaluate(()=>pro.midi.inject([0x90,42,100]));await page.locator('[data-property="depthCalibrate"]').click();
     assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null);
     assert.equal(await page.evaluate(()=>pro.midi.blackout()),true,'Calibration must never override Blackout');
-    assert.match(await page.locator('#status').textContent(),/Blackout off/);
+    assert.match(await page.locator('[data-depth-panel] [role="status"]').textContent(),/Blackout off/);
     await page.evaluate(()=>pro.midi.inject([0x90,42,100]));
     await page.evaluate(()=>{window.depthTestOpen=window.open;window.open=()=>null;});
     await page.locator('[data-property="depthCalibrate"]').click();
     assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null,'Blocked projector popups must not start calibration');
-    assert.match(await page.locator('#status').textContent(),/Allow pop-ups/);
+    assert.match(await page.locator('[data-depth-panel] [role="status"]').textContent(),/Allow pop-ups/);
     await page.evaluate(()=>{window.open=window.depthTestOpen;delete window.depthTestOpen;});
     const calibrationPopup=page.waitForEvent('popup');await page.locator('[data-property="depthCalibrate"]').click();
     const calibrationOutput=await calibrationPopup;await calibrationOutput.waitForSelector('canvas');
