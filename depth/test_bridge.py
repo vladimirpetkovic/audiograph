@@ -20,7 +20,7 @@ def decode(data):
     start = 4 + size
     count = header["width"] * header["height"]
     depth = np.frombuffer(data, dtype="<f4", count=count, offset=start)
-    mask = data[start + count * 4:]
+    mask = data[start + count * 4:start + count * 5] if header["mask"] else b""
     return header, depth, mask
 
 
@@ -59,15 +59,34 @@ class FramesTest(unittest.TestCase):
             bridge.record3d_frame(sdk, 0)
 
     def test_truedepth_unmirrors_and_adjusts_principal_point(self):
+        rgb = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
         sdk = SimpleNamespace(
             get_depth_frame=lambda: np.array([[1., 2., 3.], [4., 5., 6.]]),
-            get_rgb_frame=lambda: np.zeros((2, 3, 3)),
+            get_rgb_frame=lambda: rgb,
             get_confidence_frame=lambda: np.array([[0, 1, 2], [2, 1, 0]]),
             get_intrinsic_mat=lambda: SimpleNamespace(fx=2, fy=2, tx=0.25, ty=0),
             get_device_type=lambda: 0)
         frame = bridge.record3d_frame(sdk, 0)
         np.testing.assert_array_equal(frame.depth, [[3, 2, 0], [0, 5, 4]])
         self.assertEqual(frame.intrinsics, (2, 2, 1.75, 0))
+        np.testing.assert_array_equal(frame.rgb, rgb[:, ::-1])
+
+    def test_rgb_is_bounded_and_owned(self):
+        rgb = np.zeros((1440, 1920, 3), dtype=np.uint8)
+        rgb[:, :, 0] = np.arange(1920, dtype=np.uint16) % 256
+        sdk = SimpleNamespace(
+            get_depth_frame=lambda: np.ones((240, 320)),
+            get_rgb_frame=lambda: rgb,
+            get_confidence_frame=lambda: np.empty((0, 0)),
+            get_intrinsic_mat=lambda: SimpleNamespace(fx=1000, fy=1000, tx=960, ty=720),
+            get_device_type=lambda: 1)
+        frame = bridge.record3d_frame(sdk, 0)
+        self.assertEqual(frame.rgb.shape, (720, 960, 3))
+        self.assertEqual(frame.rgb[3, 5, 0], rgb[7, 11, 0])
+        rgb[:] = 0
+        self.assertEqual(frame.rgb[3, 5, 0], 11)
+        header, _, _ = decode(bridge.encode(frame, now=0, include_rgb=True))
+        self.assertEqual(header["rgb"], {"width": 960, "height": 720})
 
     def test_large_depth_is_decimated_with_intrinsics(self):
         depth = np.arange(480 * 640, dtype=np.float32).reshape(480, 640) + 1
@@ -192,6 +211,24 @@ class WebsocketTest(unittest.IsolatedAsyncioTestCase):
         finally:
             provider.stop()
 
+    async def test_rgb_negotiation_preserves_depth_only_clients(self):
+        rgb = np.arange(72, dtype=np.uint8).reshape(4, 6, 3)
+        mask = np.ones((2, 3), dtype=np.uint8)
+        self.latest.publish(bridge.Frame("record3d", np.ones((2, 3), dtype=np.float32),
+                                         (1, 1, 0, 0), time.monotonic(), mask=mask, rgb=rgb))
+        async with connect(self.url + "/depth") as legacy, connect(self.url + "/depth") as camera:
+            await legacy.send('{"type":"next"}')
+            old_data = await legacy.recv()
+            old_header, _, old_mask = decode(old_data)
+            self.assertNotIn("rgb", old_header)
+            self.assertEqual(old_mask, mask.tobytes())
+            await camera.send('{"type":"next","rgb":true}')
+            data = await camera.recv()
+            header, _, decoded_mask = decode(data)
+            self.assertEqual(header["rgb"], {"width": 6, "height": 4})
+            self.assertEqual(decoded_mask, mask.tobytes())
+            self.assertEqual(data[-rgb.size:], rgb.tobytes())
+
     async def test_reject_origin_path_and_invalid_control(self):
         for url, origin in ((self.url + "/depth", "https://evil.test"),
                             (self.url + "/wrong", "http://localhost")):
@@ -200,6 +237,11 @@ class WebsocketTest(unittest.IsolatedAsyncioTestCase):
                     pass
         async with connect(self.url + "/depth") as ws:
             await ws.send('{"type":"other"}')
+            with self.assertRaises(ConnectionClosed) as error:
+                await ws.recv()
+            self.assertEqual(error.exception.rcvd.code, 1008)
+        async with connect(self.url + "/depth") as ws:
+            await ws.send('{"type":"next","rgb":"yes"}')
             with self.assertRaises(ConnectionClosed) as error:
                 await ws.recv()
             self.assertEqual(error.exception.rcvd.code, 1008)

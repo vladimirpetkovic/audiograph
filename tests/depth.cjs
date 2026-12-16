@@ -8,11 +8,12 @@ const server=http.createServer((req,res)=>{
 });
 const fixture={mode:'live',sequence:0,shift:0,distance:1,focus:false,lens:1,connections:0},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
 const matrix=[fx/width,0,cx/width,0,0,fy/height,cy/height,0,0,0,1,0];
-function packet(){
+function packet(camera=true){
   const hasMask=fixture.mode==='person',sequence=++fixture.sequence,focus=fixture.lens*(fixture.focus?1+(sequence%2)*.005:1),
-    head={version:1,source:'fixture',width,height,fx:fx*focus,fy:fy*focus,cx,cy,sequence,ageMs:fixture.mode==='stale'?900:0,mask:hasMask};
+    head={version:1,source:'fixture',width,height,fx:fx*focus,fy:fy*focus,cx,cy,sequence,ageMs:fixture.mode==='stale'?900:0,mask:hasMask,
+      ...(camera?{rgb:{width:128,height:96}}:{})};
   let json=JSON.stringify(head);json+=' '.repeat((4-Buffer.byteLength(json)%4)%4);
-  const n=width*height,buffer=Buffer.alloc(4+Buffer.byteLength(json)+n*(hasMask?5:4));buffer.writeUInt32LE(Buffer.byteLength(json),0);buffer.write(json,4);
+  const n=width*height,buffer=Buffer.alloc(4+Buffer.byteLength(json)+n*(hasMask?5:4)+(camera?128*96*3:0));buffer.writeUInt32LE(Buffer.byteLength(json),0);buffer.write(json,4);
   const offset=4+Buffer.byteLength(json);
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
     const person=((x-32-fixture.shift)/14)**2+((y-26)/17)**2<1;
@@ -20,12 +21,17 @@ function packet(){
       fixture.mode==='calibration'?fixture.distance:fixture.mode==='empty'?4:person?2:4,offset+(y*width+x)*4);
     if(hasMask)buffer[offset+n*4+y*width+x]=person?255:0;
   }
+  if(camera){
+    const start=offset+n*(hasMask?5:4);
+    for(let y=0;y<96;y++)for(let x=0;x<128;x++){const i=start+(y*128+x)*3;buffer[i]=x*2;buffer[i+1]=y*2;buffer[i+2]=80;}
+  }
   return buffer;
 }
 const sockets=new WebSocketServer({server,path:'/depth'});
-sockets.on('connection',ws=>{fixture.connections++;ws.on('message',()=>{
+sockets.on('connection',ws=>{fixture.connections++;ws.on('message',message=>{
   if(fixture.mode==='stopped')return;
-  setTimeout(()=>{if(ws.readyState===1)ws.send(fixture.mode==='malformed'?Buffer.alloc(8):packet());},25);
+  const camera=JSON.parse(message).rgb===true;
+  setTimeout(()=>{if(ws.readyState===1)ws.send(fixture.mode==='malformed'?Buffer.alloc(8):packet(camera));},25);
 });});
 const scene={format:'audiograph-pro',version:21,settings:{background:'#40b070',ground:{enabled:false}},layers:[
   {id:'L',name:'Test',visible:true,opacity:1,blend:'source-over',nodes:[{id:'out',type:'output',props:{},x:0,y:0}],edges:[]}]};
@@ -71,7 +77,7 @@ async function pixels(page,coordinates){
     await page.evaluate(id=>pro.selectSurface(id),surfaceId);
     assert.equal(await page.evaluate(()=>pro.getProject().mapping.surfaces.length),1);
     console.log('PASS: add/select/rename/duplicate/delete depth surfaces, compact Surface controls and safe mapping interactions');
-    const math=await page.evaluate(async({matrix,packet})=>{
+    const math=await page.evaluate(async({matrix,packet,legacyPacket})=>{
       const {calibrateDepth,projectDepth,decodeDepth,cleanDepth,depthKey,depthMatches,cameraPointNear}=await import('./depth.js');
       const pairs=[];
       for(const z of [1,2,3])for(const x of [-.35,.35])for(const y of [-.25,.25]){
@@ -83,14 +89,17 @@ async function pixels(page,coordinates){
       try{cleanDepth({near:5,far:2});}catch{invalidSettings=true;}
       try{decodeDepth(new ArrayBuffer(8));}catch{invalidPacket=true;}
       const f=decodeDepth(Uint8Array.from(packet).buffer);
+      const legacy=decodeDepth(Uint8Array.from(legacyPacket).buffer);
       const key=depthKey(f),autofocus=depthMatches({...f,fx:f.fx*1.005,fy:f.fy*1.005},key),
         changedLens=depthMatches({...f,fx:f.fx*1.3},key),changedSize=depthMatches({...f,width:f.width+1},key);
       f.depth[26*f.width+32]=0;const nearby=cameraPointNear(f,32,26);
-      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidPacket,n:f.depth.length,depth:f.depth[25*f.width+32],pairs,autofocus,changedLens,changedSize,nearby};
-    },{matrix,packet:[...packet()]});
+      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidPacket,n:f.depth.length,depth:f.depth[25*f.width+32],pairs,autofocus,changedLens,changedSize,nearby,
+        rgb:[f.rgb.width,f.rgb.height,f.rgb.data.length],legacyRgb:legacy.rgb};
+    },{matrix,packet:[...packet()],legacyPacket:[...packet(false)]});
     assert.ok(math.rms<1e-8);math.projected.forEach((v,i)=>assert.ok(Math.abs(v-math.expected[i])<1e-8));
     assert.ok(math.planar&&math.invalidSettings&&math.invalidPacket);assert.equal(math.n,width*height);assert.equal(math.depth,2);
     assert.ok(math.autofocus&&!math.changedLens&&!math.changedSize&&math.nearby);
+    assert.deepEqual(math.rgb,[128,96,128*96*3]);assert.equal(math.legacyRgb,null);
     console.log('PASS: binary protocol, normalized 3D calibration, planar rejection, settings validation');
     await page.evaluate(url=>pro.depth.connect(url),`ws://127.0.0.1:${server.address().port}/depth`);
     await page.waitForFunction(()=>pro.depth.status().fresh);
@@ -159,6 +168,20 @@ async function pixels(page,coordinates){
     await page.waitForFunction(sequence=>pro.depth.status().sequence>sequence+2,old);
     p=await pixels(page,[[.3,.5],[.75,.5]]);
     assert.deepEqual(p[0],[0,0,0,255]);assert.deepEqual(p[1],[64,176,112,255],'Live depth follows motion while imagery is paused');
+    await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
+    await page.waitForTimeout(170);
+    const previewPixels=()=>page.locator('[aria-label="Live depth view"]').evaluate(c=>{
+      const x=c.getContext('2d'),u=Math.floor(c.width/4),y=Math.floor(c.height/2);return [u,c.width-1-u].map(px=>[...x.getImageData(px,y,1,1).data]);
+    });
+    const viewBefore=await previewPixels(),projectBefore=await page.evaluate(()=>pro.getProject());
+    assert.notDeepEqual(viewBefore[0],viewBefore[1],'The fixture must distinguish left and right');
+    await page.locator('[data-property="depthFlipView"]').click();
+    assert.deepEqual(await previewPixels(),[viewBefore[1],viewBefore[0]],'Flip view reverses the actual LiDAR preview');
+    assert.deepEqual(await pixels(page,[[.3,.5],[.75,.5]]),p,'Preview flipping never flips projector output');
+    assert.deepEqual(await page.evaluate(()=>pro.getProject()),projectBefore,'Flipping preserves existing calibration and depth settings');
+    await page.evaluate(()=>pro.selectSurface(pro.mapping().surfaces[0].id));
+    assert.equal(await page.locator('[data-property="depthFlipView"]').getAttribute('aria-pressed'),'true','The view preference survives panel rebuilds');
+    console.log('PASS: mirrored LiDAR preview with unchanged projector output and calibration');
     fixture.shift=0;
     await page.evaluate(()=>pro.depth.settings({isolation:'person'}));
     assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[0,0,0,255],'Missing semantic mask must fail closed');
@@ -235,19 +258,55 @@ async function pixels(page,coordinates){
     assert.ok(statusChanges.every(text=>text.startsWith('Point 1/9')),'Remote/animation status updates must never overwrite depth calibration');
     assert.ok((await pixels(page,[[.2,.2]]))[0][1]>200,'Autofocus must not hide the calibration target');
     await page.waitForTimeout(170);
-    await page.locator('[aria-label="Live depth view"]').click();
+    await page.locator('[aria-label="Calibration camera view"]').click();
     assert.match(await page.locator('[data-depth-panel] [role="status"]').textContent(),/No depth near click/);
     fixture.mode='calibration';
     const targets=[[.2,.2],[.5,.8],[.8,.2],[.2,.8],[.5,.2],[.8,.8],[.2,.5],[.8,.5],[.5,.5]];
     for(let i=0;i<targets.length;i++){
       fixture.distance=1+i%3;await page.waitForTimeout(170);
-      const rect=await page.locator('[aria-label="Live depth view"]').boundingBox(),[u,v]=targets[i];
-      await page.mouse.click(rect.x+(Math.round(u*width)+.5)/width*rect.width,rect.y+(Math.round(v*height)+.5)/height*rect.height);
+      if(i===4)await page.locator('.depth-dialog [data-property="depthFlipView"]').click();
+      const rect=await page.locator('[aria-label="Calibration camera view"]').boundingBox(),[u,v]=targets[i];
+      const px=(Math.round(u*width)+.5)/width;
+      await page.mouse.click(rect.x+(i<4?1-px:px)*rect.width,rect.y+(Math.round(v*height)+.5)/height*rect.height);
     }
     assert.equal(await page.evaluate(()=>pro.depth.settings().calibration.points.length),9);
     assert.ok(await page.evaluate(()=>pro.depth.settings().calibration.rms<.015));
+    assert.ok(await page.evaluate(()=>pro.depth.settings().calibration.points[0][0]<0),'A right-side mirrored click samples the original left-side camera point');
     assert.equal(await page.evaluate(()=>pro.depth.settings().enabled),false,'Calibration never automatically arms projection');
-    console.log('PASS: full nine-point calibration with autofocus, inline click errors and stable projector targets');
+    console.log('PASS: full nine-point calibration across preview flips, autofocus and inline click errors');
+    const goodCalibration=await page.evaluate(()=>pro.depth.settings().calibration);
+    await page.evaluate(()=>pro.depth.calibrate());
+    assert.deepEqual(await page.locator('[aria-label="Calibration camera view"]').evaluate(c=>[c.width,c.height]),[128,96],'Calibration opens a normal RGB camera view');
+    const largeRect=await page.locator('[aria-label="Calibration camera view"]').boundingBox();
+    assert.ok(largeRect.width>500,'The calibration view enlarges low-resolution camera images');
+    if(process.env.AUDIOGRAPH_CALIBRATION_SHOT)await page.screenshot({path:process.env.AUDIOGRAPH_CALIBRATION_SHOT});
+    await page.locator('.depth-dialog [data-property="depthView"] [data-value="depth"]').click();
+    assert.deepEqual(await page.locator('[aria-label="Calibration camera view"]').evaluate(c=>[c.width,c.height]),[64,48]);
+    await page.locator('.depth-dialog [data-property="depthView"] [data-value="camera"]').click();
+    const clickTarget=async(i,wrong=false)=>{
+      fixture.distance=1+i%3;await page.waitForTimeout(170);
+      const rect=await page.locator('[aria-label="Calibration camera view"]').boundingBox(),[u,v]=targets[i],
+        px=(Math.round((wrong?u-.15:u)*width)+.5)/width,py=(Math.round(v*height)+.5)/height;
+      await page.mouse.click(rect.x+px*rect.width,rect.y+py*rect.height);
+    };
+    await clickTarget(0);
+    await page.locator('[data-property="depthBack"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),0,'Back removes an accidental point without restarting the camera');
+    for(let i=0;i<targets.length;i++)await clickTarget(i,i===2);
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),9,'Bad calibration preserves all point pairs for correction');
+    assert.match(await page.locator('.depth-dialog [role="status"]').textContent(),/error too high/);
+    assert.deepEqual(await page.evaluate(()=>pro.depth.settings().calibration),goodCalibration,'A failed calibration does not overwrite the last good calibration');
+    await page.locator('.depth-dialog [data-depth-point="3"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),3);
+    await clickTarget(2);
+    assert.equal(await page.locator('.depth-dialog').count(),0,'Correcting one bad pair completes calibration without repeating the other eight');
+    assert.ok(await page.evaluate(()=>pro.depth.settings().calibration.rms<.015));
+    await page.locator('[data-property="depthEnlarge"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null,'Enlarging the preview does not start calibration');
+    await page.locator('.depth-dialog').getByRole('button',{name:'Close',exact:true}).click();
+    await page.evaluate(()=>pro.depth.calibrate());await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null,'Escape exits calibration cleanly');
+    console.log('PASS: enlarged RGB view, camera/depth switching, Back, individual-point recovery and clean cancellation');
     fixture.mode='live';
     if(process.env.AUDIOGRAPH_DEPTH_URL){
       await page.evaluate(url=>pro.depth.connect(url),process.env.AUDIOGRAPH_DEPTH_URL);

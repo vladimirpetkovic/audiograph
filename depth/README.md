@@ -45,12 +45,17 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
    Select that surface, open its **Surface** controls, and select **Connect**.
    Approve the site's local-network access prompt. If
    previously denied, allow local-network access in site settings and reconnect.
+   If the depth preview looks mirrored, use **Flip view**; projector output is unchanged.
 2. Select a depth range, or clear the area, select **Capture room**, and use
    **Empty-room subtraction**. For the synthetic scene, a far limit of 2.8 m
    excludes the simulated room at 3 m.
-3. Keep the camera and projector fixed. Select **Calibrate**, then for each of
-   the nine targets click the lit matte target in the depth preview. Take samples
-   at three or more distances. This supports a single projector only.
+3. Keep the phone and projector fixed. Select **Calibrate** to open the enlarged
+   **Camera** view. Put a matte target in the projected cross, then click that
+   cross in the camera picture. Take samples at three or more distances.
+   **Flip view** changes only the preview; clicks remain aligned with depth.
+   If calibration fails, all nine pairs are retained. Redo the suggested point,
+   or select a numbered point to replace it; **Back** removes the last sample.
+   Providers without RGB use the **Depth** view. This supports one projector only.
 4. Select **Projection On**, then **Detach** for the projector output.
 
 Saved calibrations do not save the room snapshot or automatically connect the
@@ -69,11 +74,18 @@ At most four clients are accepted. Send `{"type":"next"}` and wait for exactly
 one response before sending another. A request returns the newest unseen,
 at-most-one-second-old frame, or after at most one second a text message
 `{"type":"status","message":"..."}`; poll again after either response.
+To request the aligned camera preview, send `{"type":"next","rgb":true}` instead.
+Depth-only requests retain their original packet layout.
 
 Binary messages consist of a little-endian uint32 **padded** UTF-8 JSON byte
 length, the JSON padded with ASCII spaces to a 4-byte boundary, then `width*height`
 little-endian float32 depths in metres, row-major. If `mask` is true, exactly
-`width*height` row-major uint8 values (0 or 255) follow. There is no RGB payload.
+`width*height` row-major uint8 values (0 or 255) follow. When requested and available,
+the header also contains `rgb:{"width":W,"height":H}` and the mask/depth is followed
+by exactly `W*H*3` row-major uint8 RGB bytes. RGB dimensions are at most 960 each.
+The camera image shares normalized image coordinates with depth; it may have
+a higher resolution. RGB stays local to the bridge and browser.
+RGB clients should allow binary messages up to 4 MiB.
 JSON fields are `version` (1), `source` (`record3d` or `synthetic`), `width`,
 `height`, `fx`, `fy`, `cx`, `cy`, `sequence`, `ageMs`, and `mask`. `ageMs` is
 elapsed time since the SDK callback arrived (or synthetic generation). It is a
@@ -91,5 +103,5 @@ principal point is reflected to match. LiDAR depth is not flipped.
 
 The SDK API and RGB-intrinsics contract were checked against
 [demo-main.py](https://github.com/marek-simonik/record3d/blob/master/demo-main.py)
-and the upstream bindings/header. Real camera calibration, orientation, USB
-reconnection and native package compatibility still need hardware verification.
+and the upstream bindings/header. Physical calibration alignment and total
+sensor-to-projector latency still need hardware verification.

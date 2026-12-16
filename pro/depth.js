@@ -37,11 +37,18 @@ export function decodeDepth(buffer){
   number(h.cx,-h.width,h.width*2,'cx');number(h.cy,-h.height,h.height*2,'cy');
   number(h.ageMs,0,60000,'frame age');
   const n=h.width*h.height,offset=4+size;
-  if(buffer.byteLength!==offset+n*(h.mask?5:4))throw Error('Depth frame length mismatch');
+  let colorSize=0;
+  if(h.rgb!==undefined){
+    if(!h.rgb||!Number.isInteger(h.rgb.width)||!Number.isInteger(h.rgb.height)||
+      h.rgb.width<2||h.rgb.height<2||h.rgb.width>960||h.rgb.height>960)throw Error('Invalid camera frame');
+    colorSize=h.rgb.width*h.rgb.height*3;
+  }
+  if(buffer.byteLength!==offset+n*(h.mask?5:4)+colorSize)throw Error('Depth frame length mismatch');
   const depth=new Float32Array(n),view=new DataView(buffer,offset,n*4);
   for(let i=0;i<n;i++){const d=view.getFloat32(i*4,true);depth[i]=Number.isFinite(d)&&d>0&&d<=50?d:0;}
   const mask=h.mask?new Uint8Array(buffer,offset+n*4,n):null;
-  return {...h,depth,mask};
+  const rgb=colorSize?{...h.rgb,data:new Uint8Array(buffer,offset+n*(h.mask?5:4),colorSize)}:null;
+  return {...h,depth,mask,rgb};
 }
 export const depthKey=f=>[f.source,f.width,f.height,...['fx','fy','cx','cy'].map(k=>f[k].toFixed(3))].join(':');
 export function depthMatches(f,key){
@@ -114,10 +121,14 @@ export function calibrateDepth(points){
   const M=Q.map((v,i)=>i<8?v/b+mean[i<4?3:4]*Q[8+i%4]:v);
   const sign=points.reduce((sum,p)=>sum+M[8]*p[0]+M[9]*p[1]+M[10]*p[2]+M[11],0)<0?-1:1;
   const norm=Math.hypot(...M.slice(8)),matrix=M.map(x=>x*sign/norm);
-  let error=0;
-  for(const p of points){const uv=projectDepth(matrix,p.slice(0,3));if(!uv)throw Error('Calibration projects behind the projector');error+=(uv[0]-p[3])**2+(uv[1]-p[4])**2;}
+  let error=0,worst=-1,pointIndex=0;
+  for(const [i,p] of points.entries()){
+    const uv=projectDepth(matrix,p.slice(0,3));if(!uv)throw Error('Calibration projects behind the projector');
+    const distance=(uv[0]-p[3])**2+(uv[1]-p[4])**2;error+=distance;
+    if(distance>worst){worst=distance;pointIndex=i;}
+  }
   const rms=Math.sqrt(error/points.length);
-  if(rms>.015)throw Error('Calibration error too high; redo point pairs');
+  if(rms>.015)throw Object.assign(Error(`Calibration error too high (${(rms*100).toFixed(1)}%); redo point ${pointIndex+1}`),{pointIndex,rms});
   return {matrix,rms};
 }
 
@@ -155,15 +166,16 @@ export class DepthClient{
       }catch(error){this.note=error.message;this.frame=null;ws.close(1002,'Invalid depth protocol');this.onChange();}
     };
     ws.onerror=()=>{if(this.ws===ws){this.note='Depth bridge unavailable';this.onChange();}};
-    ws.onclose=()=>{
+    ws.onclose=e=>{
       if(this.ws!==ws)return;
+      if(e.reason)this.note=e.reason==='Expected next request'?'Restart the USB bridge for camera preview':e.reason.slice(0,250);
       this.ws=null;this.frame=null;this.state='offline';clearTimeout(this.timer);clearTimeout(this.poll);this.onChange();
       if(this.running)this.retry=setTimeout(()=>this.open(),2000);
     };
   }
   request(){
     if(this.ws?.readyState!==WebSocket.OPEN)return;
-    this.requestedAt=performance.now();this.ws.send(JSON.stringify({type:'next'}));
+    this.requestedAt=performance.now();this.ws.send(JSON.stringify({type:'next',rgb:this.wantRgb!==false}));
     this.timer=setTimeout(()=>{this.note='Depth bridge timed out';this.frame=null;this.ws?.close();this.onChange();},1800);
   }
   fresh(now=performance.now()){return !!this.frame&&this.state==='connected'&&now-this.frame.receivedAt+this.frame.ageBound<500;}
@@ -236,9 +248,15 @@ export class DepthRenderer{
     }
     return this.valid;
   }
-  drawPreview(f,s){
-    const c=this.preview;if(c.width!==f.width||c.height!==f.height){c.width=f.width;c.height=f.height;}
-    const ctx=c.getContext('2d'),pixels=ctx.createImageData(f.width,f.height),valid=this.validity(f,s);
+  drawPreview(f,s,{camera=false}={}){
+    const w=camera?f.rgb.width:f.width,h=camera?f.rgb.height:f.height;
+    const c=this.preview;if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+    const ctx=c.getContext('2d'),pixels=ctx.createImageData(w,h);
+    if(camera){
+      for(let i=0,j=0;i<f.rgb.data.length;i+=3,j+=4){pixels.data[j]=f.rgb.data[i];pixels.data[j+1]=f.rgb.data[i+1];pixels.data[j+2]=f.rgb.data[i+2];pixels.data[j+3]=255;}
+      ctx.putImageData(pixels,0,0);return c;
+    }
+    const valid=this.validity(f,s);
     for(let i=0;i<valid.length;i++){
       const t=Math.max(0,Math.min(1,(f.depth[i]-s.near)/(s.far-s.near))),v=f.depth[i]>0?Math.round(220*(1-t)+25):0;
       pixels.data.set(valid[i]?[v,Math.round(v*.9),Math.round(70+v*.6),255]:[v/5,v/5,v/5,255],i*4);

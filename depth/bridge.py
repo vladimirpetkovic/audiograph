@@ -22,6 +22,7 @@ MAX_CLIENTS = 4
 MAX_FRAME_AGE = 1.0
 MAX_CONTROL_BYTES = 1024
 MAX_SOURCE_DIMENSION = 8192
+MAX_RGB_DIMENSION = 960
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class Frame:
     arrived: float
     sequence: int = 0
     mask: np.ndarray | None = None
+    rgb: np.ndarray | None = None
 
 
 def validate_dimensions(width, height):
@@ -93,6 +95,7 @@ def record3d_frame(session, arrived):
     depth[~valid] = 0
     if session.get_device_type() == 0:  # SDK demo unmirrors TrueDepth.
         depth = np.ascontiguousarray(depth[:, ::-1])
+        rgb = rgb[:, ::-1]
         fx, fy, cx, cy = intrinsics
         intrinsics = (fx, fy, w - 1 - cx, cy)
     fx, fy, cx, cy = intrinsics
@@ -103,7 +106,16 @@ def record3d_frame(session, arrived):
         # Nearest-sample decimation preserves metric depth; sample i is source pixel i*step.
         depth = np.ascontiguousarray(depth[::step, ::step])
         intrinsics = (fx / step, fy / step, cx / step, cy / step)
-    return Frame("record3d", depth, intrinsics, arrived)
+    rh, rw = rgb.shape[:2]
+    if min(rh, rw) < 2:
+        raise ValueError("RGB dimensions out of bounds")
+    scale = max(1, max(rh, rw) / MAX_RGB_DIMENSION)
+    oh, ow = max(2, int(rh / scale)), max(2, int(rw / scale))
+    # Preserve normalized RGB/depth coordinates, including their pixel centers.
+    ys = np.floor((np.arange(oh) + 0.5) * rh / oh).astype(int)
+    xs = np.floor((np.arange(ow) + 0.5) * rw / ow).astype(int)
+    color = np.asarray(rgb[ys[:, None], xs[None, :]], dtype=np.uint8)
+    return Frame("record3d", depth, intrinsics, arrived, rgb=color)
 
 
 class Latest:
@@ -117,7 +129,7 @@ class Latest:
         with self.lock:
             self.sequence += 1
             self.frame = Frame(frame.source, frame.depth, frame.intrinsics,
-                               frame.arrived, self.sequence, frame.mask)
+                               frame.arrived, self.sequence, frame.mask, frame.rgb)
             self.status = "Waiting for new frames"
 
     def set_status(self, message, clear=False):
@@ -247,7 +259,7 @@ class Record3D:
             self.stop_event.wait(2)
 
 
-def encode(frame, now=None):
+def encode(frame, now=None, include_rgb=False):
     h, w = frame.depth.shape
     validate_dimensions(w, h)
     header = dict(version=1, source=frame.source, width=w, height=h,
@@ -256,6 +268,11 @@ def encode(frame, now=None):
                   sequence=frame.sequence,
                   ageMs=max(0, ((time.monotonic() if now is None else now) - frame.arrived) * 1000),
                   mask=frame.mask is not None)
+    if include_rgb and frame.rgb is not None:
+        if (frame.rgb.ndim != 3 or frame.rgb.shape[2] != 3
+                or not all(2 <= d <= MAX_RGB_DIMENSION for d in frame.rgb.shape[:2])):
+            raise ValueError("RGB dimensions out of bounds")
+        header["rgb"] = dict(width=frame.rgb.shape[1], height=frame.rgb.shape[0])
     raw = json.dumps(header, separators=(",", ":"), allow_nan=False).encode("utf-8")
     raw += b" " * (-len(raw) % 4)
     payload = struct.pack("<I", len(raw)) + raw
@@ -264,6 +281,8 @@ def encode(frame, now=None):
         if frame.mask.shape != (h, w):
             raise ValueError("mask dimensions do not match depth")
         payload += np.asarray(frame.mask, dtype=np.uint8, order="C").tobytes()
+    if "rgb" in header:
+        payload += np.asarray(frame.rgb, dtype=np.uint8, order="C").tobytes()
     return payload
 
 
@@ -315,7 +334,9 @@ class Bridge:
                 except (ValueError, RecursionError):
                     await websocket.close(1007, "Invalid JSON")
                     return
-                if not isinstance(request, dict) or request != {"type": "next"}:
+                if (not isinstance(request, dict) or request.get("type") != "next"
+                        or not set(request).issubset({"type", "rgb"})
+                        or not isinstance(request.get("rgb", False), bool)):
                     await websocket.close(1008, "Expected next request")
                     return
                 deadline = time.monotonic() + 1
@@ -324,7 +345,7 @@ class Bridge:
                     now = time.monotonic()
                     if (frame is not None and frame.sequence > last_sequence
                             and now - frame.arrived <= MAX_FRAME_AGE):
-                        await websocket.send(encode(frame, now))
+                        await websocket.send(encode(frame, now, include_rgb=request.get("rgb", False)))
                         last_sequence = frame.sequence
                         break
                     if now >= deadline:
