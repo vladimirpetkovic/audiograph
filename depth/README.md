@@ -41,8 +41,9 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
 
 ## Audiograph live depth
 
-1. Start the bridge, then open **Mapping → Scene → Output → Live depth** and
-   select **Connect**.
+1. Start the bridge, then in Chrome open **Mapping → Scene → Output → Live depth**
+   and select **Connect**. Approve the site's local-network access prompt. If
+   previously denied, allow local-network access in site settings and reconnect.
 2. Select a depth range, or clear the area, select **Capture room**, and use
    **Empty-room subtraction**. For the synthetic scene, a far limit of 2.8 m
    excludes the simulated room at 3 m.

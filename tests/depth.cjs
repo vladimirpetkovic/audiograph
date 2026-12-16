@@ -40,6 +40,7 @@ async function pixels(page,coordinates){
     browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       args:['--ignore-gpu-blocklist','--enable-unsafe-swiftshader']});
     const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.context().grantPermissions(['local-network-access']);
     await page.addInitScript(()=>localStorage.setItem('agpro.splash.hide','1'));
     await page.goto(process.env.AUDIOGRAPH_PRO_URL||`http://127.0.0.1:${server.address().port}/pro/`);
     await page.waitForFunction(()=>window.pro);
@@ -107,6 +108,7 @@ async function pixels(page,coordinates){
     await page.evaluate(()=>{pro.depth.settings({near:.6});pro.undo();});
     assert.equal(await page.evaluate(()=>pro.depth.settings().near),saved.settings.depth.near);
     const shared=await page.evaluate(()=>pro.share.link()),other=await browser.newPage();
+    await other.context().grantPermissions(['local-network-access']);
     await other.addInitScript(()=>localStorage.setItem('agpro.splash.hide','1'));await other.goto(shared);
     await other.waitForFunction(()=>window.pro?.getProject().settings.depth);
     assert.deepEqual(await other.evaluate(()=>pro.getProject().settings.depth),saved.settings.depth);
