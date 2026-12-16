@@ -6,16 +6,17 @@ const server=http.createServer((req,res)=>{
   if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return res.writeHead(404).end();
   res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));
 });
-const fixture={mode:'live',sequence:0,shift:0,distance:1},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
+const fixture={mode:'live',sequence:0,shift:0,distance:1,focus:false,lens:1},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
 const matrix=[fx/width,0,cx/width,0,0,fy/height,cy/height,0,0,0,1,0];
 function packet(){
-  const hasMask=fixture.mode==='person',head={version:1,source:'fixture',width,height,fx,fy,cx,cy,sequence:++fixture.sequence,ageMs:fixture.mode==='stale'?900:0,mask:hasMask};
+  const hasMask=fixture.mode==='person',sequence=++fixture.sequence,focus=fixture.lens*(fixture.focus?1+(sequence%2)*.005:1),
+    head={version:1,source:'fixture',width,height,fx:fx*focus,fy:fy*focus,cx,cy,sequence,ageMs:fixture.mode==='stale'?900:0,mask:hasMask};
   let json=JSON.stringify(head);json+=' '.repeat((4-Buffer.byteLength(json)%4)%4);
   const n=width*height,buffer=Buffer.alloc(4+Buffer.byteLength(json)+n*(hasMask?5:4));buffer.writeUInt32LE(Buffer.byteLength(json),0);buffer.write(json,4);
   const offset=4+Buffer.byteLength(json);
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
     const person=((x-32-fixture.shift)/14)**2+((y-26)/17)**2<1;
-    buffer.writeFloatLE(fixture.mode==='hole'&&Math.abs(x-32)<3&&Math.abs(y-24)<3?0:
+    buffer.writeFloatLE(fixture.mode==='invalid'||fixture.mode==='hole'&&Math.abs(x-32)<3&&Math.abs(y-24)<3?0:
       fixture.mode==='calibration'?fixture.distance:fixture.mode==='empty'?4:person?2:4,offset+(y*width+x)*4);
     if(hasMask)buffer[offset+n*4+y*width+x]=person?255:0;
   }
@@ -47,7 +48,7 @@ async function pixels(page,coordinates){
     await page.evaluate(p=>{pro.pause(true);pro.dissolve(false);pro.importProject(p);pro.workspace('map');},scene);
     assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Without depth, normal output is unchanged');
     const math=await page.evaluate(async({matrix,packet})=>{
-      const {calibrateDepth,projectDepth,decodeDepth,cleanDepth}=await import('./depth.js');
+      const {calibrateDepth,projectDepth,decodeDepth,cleanDepth,depthKey,depthMatches,cameraPointNear}=await import('./depth.js');
       const pairs=[];
       for(const z of [1,2,3])for(const x of [-.35,.35])for(const y of [-.25,.25]){
         const p=[x*z,y*z,z];pairs.push([...p,...projectDepth(matrix,p)]);
@@ -58,16 +59,26 @@ async function pixels(page,coordinates){
       try{cleanDepth({near:5,far:2});}catch{invalidSettings=true;}
       try{decodeDepth(new ArrayBuffer(8));}catch{invalidPacket=true;}
       const f=decodeDepth(Uint8Array.from(packet).buffer);
-      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidPacket,n:f.depth.length,depth:f.depth[26*f.width+32],pairs};
+      const key=depthKey(f),autofocus=depthMatches({...f,fx:f.fx*1.005,fy:f.fy*1.005},key),
+        changedLens=depthMatches({...f,fx:f.fx*1.3},key),changedSize=depthMatches({...f,width:f.width+1},key);
+      f.depth[26*f.width+32]=0;const nearby=cameraPointNear(f,32,26);
+      return {rms:result.rms,projected,expected,planar,invalidSettings,invalidPacket,n:f.depth.length,depth:f.depth[25*f.width+32],pairs,autofocus,changedLens,changedSize,nearby};
     },{matrix,packet:[...packet()]});
     assert.ok(math.rms<1e-8);math.projected.forEach((v,i)=>assert.ok(Math.abs(v-math.expected[i])<1e-8));
     assert.ok(math.planar&&math.invalidSettings&&math.invalidPacket);assert.equal(math.n,width*height);assert.equal(math.depth,2);
+    assert.ok(math.autofocus&&!math.changedLens&&!math.changedSize&&math.nearby);
     console.log('PASS: binary protocol, normalized 3D calibration, planar rejection, settings validation');
     await page.evaluate(url=>pro.depth.connect(url),`ws://127.0.0.1:${server.address().port}/depth`);
     await page.waitForFunction(()=>pro.depth.status().fresh);
     await page.evaluate(({matrix,points})=>{
       pro.depth.settings({near:.4,far:3,inset:1,calibration:{key:pro.depth.status().key,aspect:16/9,matrix,rms:0,points},enabled:true});
     },{matrix,points:math.pairs});
+    fixture.focus=true;
+    for(let i=0;i<8;i++){
+      await page.waitForTimeout(35);
+      assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Autofocus must not blank calibrated projection');
+      assert.equal(await page.evaluate(()=>pro.depth.status().reason),'');
+    }
     let p=await pixels(page,[[.5,.5],[.05,.05],[.9,.9]]);
     assert.deepEqual(p[0],[64,176,112,255]);assert.deepEqual(p[1],[0,0,0,255]);assert.deepEqual(p[2],[0,0,0,255]);
     assert.equal(await page.evaluate(()=>pro.depth.status().reason),'');
@@ -102,6 +113,14 @@ async function pixels(page,coordinates){
     await page.evaluate(()=>pro.depth.settings({isolation:'background',enabled:true,far:5}));
     p=await pixels(page,[[.5,.5],[.05,.05]]);
     assert.deepEqual(p[0],[64,176,112,255]);assert.deepEqual(p[1],[0,0,0,255]);
+    for(let i=0;i<6;i++){
+      await page.waitForTimeout(35);
+      assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Autofocus must not invalidate captured-room depth');
+    }
+    fixture.lens=1.3;await page.waitForTimeout(120);
+    assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[0,0,0,255]);
+    assert.match(await page.evaluate(()=>pro.depth.status().reason),/recalibrate/);
+    fixture.lens=1;await page.waitForTimeout(120);
     console.log('PASS: live movement while paused, explicit missing-mask failure, empty-room subtraction');
     const saved=await page.evaluate(()=>pro.getProject());
     assert.deepEqual(await page.evaluate(()=>pro.validate(pro.getProject()).settings.depth),saved.settings.depth);
@@ -138,9 +157,20 @@ async function pixels(page,coordinates){
     await page.locator('[data-property="depthnear"]').fill('8');await page.locator('[data-property="depthnear"]').dispatchEvent('change');
     assert.equal(await page.evaluate(()=>pro.depth.settings().near),.4);
     assert.match(await page.locator('#status').textContent(),/far must exceed near/);
-    fixture.mode='calibration';
+    fixture.mode='invalid';
     await page.evaluate(url=>pro.depth.connect(url),`ws://127.0.0.1:${server.address().port}/depth`);
     await page.waitForFunction(()=>pro.depth.status().fresh);await page.evaluate(()=>pro.depth.calibrate());
+    const statusChanges=await page.evaluate(async()=>{
+      const e=document.querySelector('[data-depth-panel] [role="status"]'),texts=[];
+      const observer=new MutationObserver(()=>texts.push(e.textContent));observer.observe(e,{childList:true,subtree:true,characterData:true});
+      await new Promise(ok=>setTimeout(ok,650));observer.disconnect();texts.push(e.textContent);return texts;
+    });
+    assert.ok(statusChanges.every(text=>text.startsWith('Point 1/9')),'Remote/animation status updates must never overwrite depth calibration');
+    assert.ok((await pixels(page,[[.2,.2]]))[0][1]>200,'Autofocus must not hide the calibration target');
+    await page.waitForTimeout(170);
+    await page.locator('[aria-label="Live depth view"]').click();
+    assert.match(await page.locator('[data-depth-panel] [role="status"]').textContent(),/No depth near click/);
+    fixture.mode='calibration';
     const targets=[[.2,.2],[.5,.8],[.8,.2],[.2,.8],[.5,.2],[.8,.8],[.2,.5],[.8,.5],[.5,.5]];
     for(let i=0;i<targets.length;i++){
       fixture.distance=1+i%3;await page.waitForTimeout(170);
@@ -150,7 +180,7 @@ async function pixels(page,coordinates){
     assert.equal(await page.evaluate(()=>pro.depth.settings().calibration.points.length),9);
     assert.ok(await page.evaluate(()=>pro.depth.settings().calibration.rms<.015));
     assert.equal(await page.evaluate(()=>pro.depth.settings().enabled),false,'Calibration never automatically arms projection');
-    console.log('PASS: full nine-point calibration workflow through depth preview clicks');
+    console.log('PASS: full nine-point calibration with autofocus, inline click errors and stable projector targets');
     fixture.mode='live';
     if(process.env.AUDIOGRAPH_DEPTH_URL){
       await page.evaluate(url=>pro.depth.connect(url),process.env.AUDIOGRAPH_DEPTH_URL);

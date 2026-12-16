@@ -44,9 +44,27 @@ export function decodeDepth(buffer){
   return {...h,depth,mask};
 }
 export const depthKey=f=>[f.source,f.width,f.height,...['fx','fy','cx','cy'].map(k=>f[k].toFixed(3))].join(':');
+export function depthMatches(f,key){
+  const fields=String(key).split(':'),values=fields.splice(-6).map(Number);
+  if(fields.join(':')!==f.source||values.length!==6||values.some(v=>!Number.isFinite(v))||
+    values[0]!==f.width||values[1]!==f.height)return false;
+  // ARKit intrinsics breathe with autofocus. Unproject using each frame's own intrinsics.
+  return ['fx','fy'].every((k,i)=>Math.abs(f[k]-values[i+2])<=values[i+2]*.02)&&
+    Math.abs(f.cx-values[4])<=Math.max(2,f.width*.01)&&Math.abs(f.cy-values[5])<=Math.max(2,f.height*.01);
+}
 export function cameraPoint(f,x,y){
   const d=f.depth[y*f.width+x];
   return d>0?[(x-f.cx)*d/f.fx,(y-f.cy)*d/f.fy,d]:null;
+}
+export function cameraPointNear(f,x,y){
+  const candidates=[];
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+    const u=x+dx,v=y+dy;
+    if(u<0||v<0||u>=f.width||v>=f.height)continue;
+    const point=cameraPoint(f,u,v);if(point)candidates.push({point,distance:dx*dx+dy*dy});
+  }
+  candidates.sort((a,b)=>a.distance-b.distance);
+  return candidates[0]?.point||null;
 }
 export function projectDepth(matrix,p){
   const v=[...p,1],dot=r=>v.reduce((sum,x,i)=>sum+x*matrix[r*4+i],0),w=dot(2);
@@ -209,7 +227,7 @@ export class DepthRenderer{
   clearBackground(){this.background=null;this.key='';}
   validity(f,s){
     const n=f.depth.length;if(this.valid?.length!==n)this.valid=new Uint8Array(n);
-    const bg=this.background?.key===depthKey(f)?this.background.depth:null;
+    const bg=this.background&&depthMatches(f,this.background.key)?this.background.depth:null;
     for(let i=0;i<n;i++){
       const d=f.depth[i];let ok=d>=s.near&&d<=s.far;
       if(s.isolation==='person')ok=ok&&!!f.mask&&f.mask[i]>127;
