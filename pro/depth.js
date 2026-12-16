@@ -300,7 +300,8 @@ export class DepthRenderer{
     this.background={key:depthKey(f),width:f.width,height:f.height,fx:f.fx,fy:f.fy,cx:f.cx,cy:f.cy,depth:f.depth.slice()};
     this.backgroundRevision++;this.key='';
   }
-  clearBackground(){this.background=null;this.backgroundRevision++;this.key='';}
+  clearBackground(){this.background=null;this.backgroundRevision++;this.key='';this.resetPreviewView();}
+  resetPreviewView(){this.previewBounds=null;}
   backgroundFor(f){
     const bg=this.background;if(!bg||!depthMatches(f,bg.key))return null;
     if(bg.width===f.width&&bg.height===f.height)return bg.depth;
@@ -460,15 +461,24 @@ export class DepthRenderer{
     }
     const center=min[0]===Infinity?[0,0,(s.near+s.far)/2]:min.map((v,i)=>(v+max[i])/2);
     const radius=min[0]===Infinity?1:Math.max(.01,Math.hypot(...min.map((v,i)=>(max[i]-v)/2)));
-    return {width,height,step,depth,valid,center,radius};
+    return {width,height,step,depth,valid,center,radius,min,max,hasGeometry:min[0]!==Infinity};
   }
   drawMeshPreview(f,s,{width=360,height=270,yaw=15,pitch=-10,distance=1,texture=null}={}){
     width=Math.max(1,Math.round(width));height=Math.max(1,Math.round(height));
     const geometry=this.previewGeometry(f,s),aspect=width/height;
+    const key=[s.near,s.far,s.isolation,s.difference,s.isolation==='background'?this.backgroundRevision:0].join('|');
+    if(geometry.hasGeometry&&(!this.previewBounds||this.previewBounds.key!==key||!depthMatches(f,this.previewBounds.cameraKey)))
+      this.previewBounds={key,cameraKey:depthKey(f),center:geometry.center,radius:geometry.radius};
+    else if(geometry.hasGeometry){
+      const extent=Math.hypot(...geometry.min.map((v,i)=>Math.max(Math.abs(v-this.previewBounds.center[i]),
+        Math.abs(geometry.max[i]-this.previewBounds.center[i]))));
+      if(extent>this.previewBounds.radius/.9)this.previewBounds.radius=extent;
+    }
+    const bounds=this.previewBounds||geometry;
     const zoom=Number.isFinite(distance)&&distance>0?distance:1;
-    const half=geometry.radius*zoom/.9,view={center:geometry.center,yaw:Number.isFinite(yaw)?yaw:15,
+    const half=bounds.radius*zoom/.9,view={center:bounds.center,yaw:Number.isFinite(yaw)?yaw:15,
       pitch:Number.isFinite(pitch)?pitch:-10,scaleX:1/(half*Math.max(1,aspect)),
-      scaleY:1/(half*Math.max(1,1/aspect)),depth:1/(geometry.radius*2)};
+      scaleY:1/(half*Math.max(1,1/aspect)),depth:1/(bounds.radius*2)};
     const source=this.render(f,s,width,height,{mode:2,texture,geometry,view});
     const c=this.meshPreview;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
     const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';

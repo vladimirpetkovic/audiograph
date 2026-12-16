@@ -49,7 +49,9 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
 2. New surfaces use **Mapping → 3D mesh**: visuals are textured onto temporary
    triangles reconstructed from the current depth frame, then reprojected into
    the calibrated projector. Select **View → Mesh**, drag to orbit and scroll to
-   zoom; **Reset 3D view** restores the inspection camera. Scale, X, Y and Rotate
+   zoom; **Reset 3D view** restores and refits the inspection camera. Its framing
+   stays stable when depth samples flicker; newly visible geometry can expand
+   the view without repeatedly zooming back in. Scale, X, Y and Rotate
    place the visual on the mesh. Inspection does not move the physical projector
    or change its calibration. Existing saved surfaces retain **Mask** mode;
    select **3D mesh** to switch from clipping flat projector imagery.
@@ -58,14 +60,17 @@ the Python bridge or USB device. Remove `.browser-deps` when finished.
    Select a depth range, or clear the area, select **Capture room**, and use
    **Empty-room subtraction**. For the synthetic scene, a far limit of 2.8 m
    excludes the simulated room at 3 m.
-3. Keep the phone and projector fixed. Select **Calibrate** to open the enlarged
-   **Camera** view. Put a matte target in the projected cross, then click that
+3. Keep the phone and projector fixed. Select **Calibrate** to open the projector
+   output and enlarged **Camera** view. Move the output window onto the projector
+   display and double-click it for fullscreen. **Show output** brings it forward
+   or reopens it; calibration pauses if the output closes or Blackout is on.
+   Allow browser pop-ups if prompted. Put a matte target in the projected cross, then click that
    cross in the camera picture. Take samples at three or more distances.
    **Flip view** changes only the preview; clicks remain aligned with depth.
    If calibration fails, all nine pairs are retained. Redo the suggested point,
    or select a numbered point to replace it; **Back** removes the last sample.
    Providers without RGB use the **Depth** view. This supports one projector only.
-4. Select **Projection On**, then **Detach** for the projector output.
+4. Select **Projection On**; the projector output opened during calibration is reused.
    Projection and mesh inspection request depth without RGB; the camera stream
    runs at up to 10 Hz for calibration or a non-projecting Camera preview.
    A frame 500 ms or older blanks only its own depth surface.

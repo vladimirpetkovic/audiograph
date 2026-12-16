@@ -51,7 +51,10 @@ async function pixels(page,coordinates){
       args:['--ignore-gpu-blocklist','--enable-unsafe-swiftshader']});
     const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.context().grantPermissions(['local-network-access']);
-    await page.addInitScript(()=>localStorage.setItem('agpro.splash.hide','1'));
+    await page.addInitScript(()=>{
+      localStorage.setItem('agpro.splash.hide','1');
+      localStorage.setItem('agpro.midiActions',JSON.stringify({blackout:'note:1:42'}));
+    });
     await page.goto(process.env.AUDIOGRAPH_PRO_URL||`http://127.0.0.1:${server.address().port}/pro/`);
     await page.waitForFunction(()=>window.pro);
     await page.evaluate(p=>{pro.pause(true);pro.dissolve(false);pro.importProject(p);pro.workspace('map');},scene);
@@ -176,6 +179,16 @@ async function pixels(page,coordinates){
       paint('#f00');const first={uploads,draws};nearReads=0;
       const green=paint('#0f0'),repeat={uploads,draws,nearReads};
       r.drawMeshPreview(f,s,{texture:c});const restored=paint('#0f0'),afterPreview={uploads,draws};
+      const bounds=JSON.stringify(r.previewBounds);
+      r.drawMeshPreview({...f,sequence:2,depth:new Float32Array(f.depth.length).fill(2.01)},s);
+      const noisyBounds=JSON.stringify(r.previewBounds);
+      const partial={...f,sequence:3,depth:Float32Array.from(f.depth,(v,i)=>i%f.width<f.width/2?v:0)};
+      r.drawMeshPreview(partial,s);const partialBounds=JSON.stringify(r.previewBounds);
+      r.drawMeshPreview({...f,sequence:4,depth:new Float32Array(f.depth.length)},s);
+      const emptyBounds=JSON.stringify(r.previewBounds);
+      r.resetPreviewView();r.drawMeshPreview(partial,s);const resetBounds=JSON.stringify(r.previewBounds);
+      r.drawMeshPreview({...f,sequence:5,depth:new Float32Array(f.depth.length).fill(2.8)},s);
+      const expanded=r.previewBounds.radius>JSON.parse(resetBounds).radius;
       const clipped=(()=>{x.fillRect(0,0,128,96);r.applyMesh(x,f,{...s,near:2.5},128,96,{transparent:true});
         return x.getImageData(64,48,1,1).data[3];})();
       const coarse={...f,width:320,height:240,fx:320,fy:240,cx:160,cy:120,depth:new Float32Array(320*240).fill(3)};
@@ -188,7 +201,8 @@ async function pixels(page,coordinates){
       r.capture({...f,depth:new Float32Array(f.depth.length).fill(3)});
       const beforeClear=r.validity(f,backgroundSettings).every(v=>v===255);
       r.clearBackground();const cleared=beforeClear&&r.validity(f,backgroundSettings).every(v=>v===0);
-      r.dispose();return {first,repeat,green,restored,afterPreview,clipped,up,down,recapture,cleared,unmatched};
+      r.dispose();return {first,repeat,green,restored,afterPreview,clipped,up,down,recapture,cleared,unmatched,
+        bounds,noisyBounds,partialBounds,emptyBounds,resetBounds,expanded};
     });
     assert.deepEqual(cached.first,{uploads:1,draws:2});
     assert.equal(cached.repeat.uploads,1);assert.equal(cached.repeat.draws,3);assert.ok(cached.repeat.nearReads<20,'Unchanged validity must not rescan pixels');
@@ -196,7 +210,10 @@ async function pixels(page,coordinates){
     assert.equal(cached.afterPreview.uploads,3,'Projection restores native textures after reduced-detail inspection');
     assert.equal(cached.afterPreview.draws,5,'Inspection and artwork changes must not rerender the cached inset mask');
     assert.equal(cached.clipped,0);assert.ok(cached.up&&cached.down&&cached.recapture&&cached.cleared&&cached.unmatched);
+    assert.equal(cached.noisyBounds,cached.bounds);assert.equal(cached.partialBounds,cached.bounds);
+    assert.equal(cached.emptyBounds,cached.bounds);assert.notEqual(cached.resetBounds,cached.bounds);assert.ok(cached.expanded);
     console.log('PASS: cached geometry and inset masks, live artwork, preview restoration and resolution-independent backgrounds');
+    console.log('PASS: stable 3D inspection through depth noise and missing samples, explicit reframe and room expansion');
     const bridgeURL=`ws://127.0.0.1:${server.address().port}/depth`;
     fixture.rejectDetail=true;
     await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
@@ -209,6 +226,44 @@ async function pixels(page,coordinates){
     await page.evaluate(({matrix,points})=>{
       pro.depth.settings({near:.4,far:3,inset:1,calibration:{key:pro.depth.status().key,aspect:16/9,matrix,rms:0,points},enabled:true});
     },{matrix,points:math.pairs});
+    await page.evaluate(()=>pro.midi.inject([0x90,42,100]));await page.locator('[data-property="depthCalibrate"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null);
+    assert.equal(await page.evaluate(()=>pro.midi.blackout()),true,'Calibration must never override Blackout');
+    assert.match(await page.locator('#status').textContent(),/Blackout off/);
+    await page.evaluate(()=>pro.midi.inject([0x90,42,100]));
+    await page.evaluate(()=>{window.depthTestOpen=window.open;window.open=()=>null;});
+    await page.locator('[data-property="depthCalibrate"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null,'Blocked projector popups must not start calibration');
+    assert.match(await page.locator('#status').textContent(),/Allow pop-ups/);
+    await page.evaluate(()=>{window.open=window.depthTestOpen;delete window.depthTestOpen;});
+    const calibrationPopup=page.waitForEvent('popup');await page.locator('[data-property="depthCalibrate"]').click();
+    const calibrationOutput=await calibrationPopup;await calibrationOutput.waitForSelector('canvas');
+    const projectedTarget=(w,u,v)=>w.waitForFunction(({u,v})=>{
+      const c=document.querySelector('canvas');if(!c?.dataset.src)return false;
+      const [sw,sh]=c.dataset.src.split('x').map(Number),k=Math.min(c.width/sw,c.height/sh);
+      const x=(c.width-sw*k)/2+u*sw*k,y=(c.height-sh*k)/2+v*sh*k;
+      return c.getContext('2d').getImageData(Math.floor(x),Math.floor(y),1,1).data[0]>200;
+    },{u,v});
+    await projectedTarget(calibrationOutput,.2,.2);
+    await page.waitForFunction(()=>document.querySelector('[aria-label="Calibration camera view"]')?.dataset.view==='camera');
+    assert.equal(await page.locator('[aria-label="Calibration camera view"]').evaluate(c=>c.getContext('2d').getImageData(0,0,1,1).data[2]),80,
+      'Camera view must remain real sensor imagery, not a fake target overlay');
+    await page.evaluate(()=>pro.midi.inject([0x90,42,100]));
+    await page.waitForFunction(()=>pro.depth.status().reason.includes('Blackout is on'));
+    await page.locator('[aria-label="Calibration camera view"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),0,'Blackout must pause calibration sampling');
+    await page.evaluate(()=>pro.midi.inject([0x90,42,100]));
+    await page.locator('[data-property="depthShowOutput"]').click();await projectedTarget(calibrationOutput,.2,.2);
+    await calibrationOutput.close();await page.waitForFunction(()=>pro.depth.status().reason.includes('Open projector output'));
+    await page.locator('[aria-label="Calibration camera view"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),0,'No calibration samples without projected output');
+    const reopenPopup=page.waitForEvent('popup');await page.locator('[data-property="depthShowOutput"]').click();
+    const reopenedOutput=await reopenPopup;await projectedTarget(reopenedOutput,.2,.2);
+    await page.locator('[aria-label="Calibration camera view"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),1);
+    await projectedTarget(reopenedOutput,.5,.8);
+    await page.evaluate(()=>pro.depth.cancel());await reopenedOutput.close();
+    console.log('PASS: calibration opens projector output, draws successive crosses and pauses when output closes');
     fixture.focus=true;
     for(let i=0;i<8;i++){
       await page.waitForTimeout(35);

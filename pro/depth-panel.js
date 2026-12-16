@@ -3,10 +3,12 @@ import {DEPTH_URL,DEPTH_DEFAULTS,DepthClient,DepthRenderer,depthKey,depthMatches
 
 const TARGETS=[[.2,.2],[.5,.8],[.8,.2],[.2,.8],[.5,.2],[.8,.8],[.2,.5],[.8,.5],[.5,.5]];
 export class DepthInput{
-  constructor({getSettings,getTexture=()=>null,edit,message,client,onConnect=()=>{},onDisconnect=()=>{},onCalibrate=()=>{}}){
+  constructor({getSettings,getTexture=()=>null,edit,message,client,onConnect=()=>{},onDisconnect=()=>{},onCalibrate=()=>{},
+    onProjector=()=>{},getOutputIssue=()=>''}){
     this.getSettings=getSettings;this.edit=edit;this.message=message;
     this.getTexture=getTexture;this.meshView={yaw:15,pitch:-10,distance:1};this.meshDrag=null;
     this.client=client||new DepthClient(()=>this.update());this.onConnect=onConnect;this.onDisconnect=onDisconnect;this.onCalibrate=onCalibrate;
+    this.onProjector=onProjector;this.getOutputIssue=getOutputIssue;
     this.renderer=null;this.calibrating=null;this.surfaceCanvas=null;
     this.lastPreview=0;this.displayed=null;this.displayedMirrored=false;this.reason='';this.calibrationError='';this.status=null;this.preview=null;
     this.url=localStorage.getItem('agpro.depth.url')||DEPTH_URL;
@@ -72,6 +74,7 @@ export class DepthInput{
   sample(x,y){
     const f=this.displayed,c=this.calibrating;
     if(!c)return;
+    const outputIssue=this.getOutputIssue();if(outputIssue)throw Error(outputIssue);
     if(!this.client.fresh()||!f||performance.now()-f.receivedAt+f.ageBound>=500)throw Error('Depth view is stale');
     if(!depthMatches(f,c.key))throw Error('Depth camera changed; restart calibration');
     const p=cameraPointNear(f,Math.max(0,Math.min(f.width-1,x)),Math.max(0,Math.min(f.height-1,y)));
@@ -155,7 +158,8 @@ export class DepthInput{
       large.onclick=()=>this.openPreview(width,height,projectors);row.append(large);
     }
     const reset=ui.el('button','mbtn','Reset 3D view');reset.type='button';reset.dataset.property='depthMeshReset';
-    reset.onclick=()=>{this.meshView={yaw:15,pitch:-10,distance:1};localStorage.setItem('agpro.depth.previewMode','mesh');this.refreshPreview();};
+    reset.onclick=()=>{this.meshView={yaw:15,pitch:-10,distance:1};this.renderer?.resetPreviewView();
+      localStorage.setItem('agpro.depth.previewMode','mesh');this.refreshPreview();};
     this.meshControls.push(reset);row.append(reset);
   }
   bindPreview(cv){
@@ -207,6 +211,9 @@ export class DepthInput{
     const button=(label,property,fn)=>{
       const b=ui.el('button','mbtn',label);b.type='button';b.dataset.property=property;b.onclick=()=>{try{fn();}catch(error){this.message(error.message,true);}};actions.append(b);return b;
     };
+    button('Show output','depthShowOutput',()=>{
+      this.onProjector();if(this.calibrating)this.calibrating.error='';this.reason='';this.update();
+    }).title='Move the output window to the projector and double-click for fullscreen';
     this.backButton=button('Back','depthBack',()=>{if(this.calibrating){this.calibrating.points.pop();this.calibrating.retry=null;this.calibrating.error='';this.update();}});
     this.restartButton=button(this.calibrating?'Restart':'Calibrate','depthRestart',()=>this.begin(width,height,projectors));
     button('Cancel','depthDialogCancel',()=>this.cancel());
@@ -254,7 +261,9 @@ export class DepthInput{
     }
     if(this.calibrating){
       black();
-      if(!offline&&this.client.fresh()&&depthMatches(f,this.calibrating.key)&&Math.abs(width/height-this.calibrating.aspect)<.001){
+      const outputIssue=this.getOutputIssue();
+      if(outputIssue)this.reason='Calibration paused: '+outputIssue;
+      else if(!offline&&this.client.fresh()&&depthMatches(f,this.calibrating.key)&&Math.abs(width/height-this.calibrating.aspect)<.001){
         const [u,v]=TARGETS[this.pointIndex()],x=u*width,y=v*height;
         const r=Math.max(16,width*.015);ctx.strokeStyle='#fff';ctx.lineWidth=Math.max(3,width/320);
         ctx.beginPath();ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);ctx.stroke();

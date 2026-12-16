@@ -147,7 +147,14 @@ function depthFor(id){
     },
     edit:(depth,label)=>mapEdit(m=>{const s=m.surfaces.find(s=>s.id===id);if(!s)throw Error('Missing live depth surface');s.depth=depth;},label),
     message,onConnect:resetDepthSession,onDisconnect:resetDepthSession,
-    onCalibrate:()=>{for(const [key,d] of depthInputs)if(key!==id)d.cancel();}
+    getOutputIssue:()=>blackout.on?'Blackout is on':outWins.some(w=>!w.closed)?'':'Open projector output',
+    onProjector:()=>{if(!openOutput())throw Error('Allow pop-ups to open the projector output');},
+    onCalibrate:()=>{
+      if(blackout.on)throw Error('Turn Blackout off before calibrating');
+      if(!openOutput({focus:false}))throw Error('Allow pop-ups to open the projector output');
+      for(const [key,d] of depthInputs)if(key!==id)d.cancel();
+      window.focus();
+    }
   }));
   return depthInputs.get(id);
 }
@@ -3863,8 +3870,8 @@ function outputFrame(w,d,i){
     for(const [o,side] of [[sl.left,0],[sl.right,1]]){if(!o)continue;const ow=o*dw,x0=side?dx+dw-ow:dx,g=ctx.createLinearGradient(side?dx+dw:dx,0,side?dx+dw-ow:dx+ow,0);
       for(let j=0;j<=16;j++)g.addColorStop(j/16,`rgba(0,0,0,${1-mapping.blendRamp(j/16,P.gamma)})`);ctx.fillStyle=g;ctx.fillRect(x0,dy,ow,dh);}};
   w.requestAnimationFrame(tick);}
-$('output').onclick=()=>{
-  const open=outWins.filter(w=>!w.closed);if(open.length){open.forEach(w=>w.focus());return;}
+function openOutput({focus=true}={}){
+  const open=outWins.filter(w=>!w.closed);if(open.length){if(focus)open.forEach(w=>w.focus());return true;}
   const n=mapping.projectorSlices(curMap().projectors).length;outWins=[];
   for(let i=0;i<n;i++){
     const w=window.open('',n>1?`audiograph-pro-output-${i+1}`:'audiograph-pro-output',n>1?`popup,width=640,height=360,left=${40+i*660},top=60`:'popup,width=960,height=540');
@@ -3874,10 +3881,12 @@ $('output').onclick=()=>{
     d.body.ondblclick=()=>d.fullscreenElement?d.exitFullscreen():d.documentElement.requestFullscreen().catch(()=>{});
     w.addEventListener('pagehide',()=>{if(outWins.every(x=>x===w||x.closed)){outWins=[];$('output').classList.remove('on');}});
   }
-  if(!outWins.length)return;
+  if(!outWins.length)return false;
   $('output').classList.add('on');
   message(n>1?`${outWins.length} projector windows open · move each to its projector and double-click for fullscreen`:'Output window open · move it to the projector and double-click for fullscreen');
-};
+  return outWins.length===n;
+}
+$('output').onclick=()=>openOutput();
 addEventListener('pagehide',()=>{for(const w of outWins)if(!w.closed)w.close();});
 addEventListener('pagehide',()=>{resetDepthSession();depthSource.disconnect();});
 $('snap').onclick=()=>preview.toBlob(blob=>{if(!blob)return message('Snapshot failed',true);const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`audiograph-pro-${Date.now()}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);message('Snapshot saved');},'image/png');
