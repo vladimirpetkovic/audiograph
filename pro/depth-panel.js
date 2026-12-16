@@ -10,7 +10,7 @@ export class DepthInput{
     this.client=client||new DepthClient(()=>this.update());this.onConnect=onConnect;this.onDisconnect=onDisconnect;this.onCalibrate=onCalibrate;
     this.onProjector=onProjector;this.getOutputIssue=getOutputIssue;
     this.renderer=null;this.calibrating=null;this.surfaceCanvas=null;
-    this.lastPreview=0;this.displayed=null;this.displayedMirrored=false;this.reason='';this.calibrationError='';this.status=null;this.preview=null;
+    this.lastPreview=0;this.displayed=null;this.displayedMirrored=false;this.reason='';this.calibrationError='';this.depthWaitError='';this.status=null;this.preview=null;
     this.url=localStorage.getItem('agpro.depth.url')||DEPTH_URL;
     this.dialog=null;this.largePreview=null;this.largeStatus=null;this.pointControls=null;this.viewControls=[];this.flipControls=[];this.meshControls=[];
   }
@@ -23,7 +23,7 @@ export class DepthInput{
   }
   pointIndex(){return this.calibrating?.retry??this.calibrating?.points.length??0;}
   refreshPreview(){this.lastPreview=-Infinity;this.updatePreview();this.update();}
-  cancel(){this.calibrating=null;this.calibrationError='';this.closePreview();this.update();}
+  cancel(){this.calibrating=null;this.calibrationError='';this.depthWaitError='';this.closePreview();this.update();}
   graphics(){return this.renderer||(this.renderer=new DepthRenderer());}
   set(patch,label){this.edit(cleanDepth({...this.settings(),...patch}),label);}
   active(){return this.client.running||this.settings().enabled||!!this.calibrating;}
@@ -35,6 +35,12 @@ export class DepthInput{
   }
   disconnect(){this.closePreview();this.onDisconnect();this.calibrating=null;this.calibrationError='';this.displayed=null;this.client.disconnect();this.renderer?.clearBackground();}
   update(){
+    if(this.depthWaitError&&this.client.fresh()&&(!this.calibrating||
+      this.displayed&&performance.now()-this.displayed.receivedAt+this.displayed.ageBound<500)){
+      if(this.calibrationError===this.depthWaitError)this.calibrationError='';
+      if(this.calibrating?.error===this.depthWaitError)this.calibrating.error='';
+      this.depthWaitError='';
+    }
     for(const root of this.viewControls)for(const b of root.querySelectorAll('button')){
       const on=b.dataset.value===this.previewMode();b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
       b.disabled=b.dataset.value==='camera'&&this.settings().enabled&&!this.calibrating||b.dataset.value==='mesh'&&!!this.calibrating;
@@ -62,9 +68,15 @@ export class DepthInput{
     if(this.restartButton)this.restartButton.textContent=this.calibrating?'Restart':'Calibrate';
   }
   begin(width,height,projectors=1){
+    this.depthWaitError='';
     try{
       if(projectors!==1)throw Error('Live depth requires one projector');
-      if(!this.client.fresh())throw Error('Connect a fresh depth stream first');
+      // Freshness is enforced for targets and samples; initialization only needs camera metadata.
+      if(this.client.state!=='connected'||!this.client.frame){
+        this.depthWaitError=this.client.state==='connected'?'Waiting for depth: '+this.client.note:
+          "Connect the phone's depth stream first";
+        throw Error(this.depthWaitError);
+      }
       this.onCalibrate();
     }catch(error){
       this.calibrationError=error.message;if(this.calibrating)this.calibrating.error=error.message;
@@ -72,7 +84,8 @@ export class DepthInput{
     }
     this.client.wantRgb=true;this.client.nextRgbAt=0;
     this.calibrating={points:[],key:depthKey(this.client.frame),aspect:width/height,error:'',retry:null};this.calibrationError='';
-    this.reason='';this.message('Align a matte target with each cross; use at least three different distances');
+    this.reason=this.client.fresh()?'':'Waiting for a newer depth frame';
+    this.message('Align a matte target with each cross; use at least three different distances');
     this.openPreview(width,height,projectors);
     this.update();
   }
@@ -80,7 +93,9 @@ export class DepthInput{
     const f=this.displayed,c=this.calibrating;
     if(!c)return;
     const outputIssue=this.getOutputIssue();if(outputIssue)throw Error(outputIssue);
-    if(!this.client.fresh()||!f||performance.now()-f.receivedAt+f.ageBound>=500)throw Error('Depth view is stale');
+    if(!this.client.fresh()||!f||performance.now()-f.receivedAt+f.ageBound>=500){
+      this.depthWaitError='Waiting for a newer camera/depth frame';throw Error(this.depthWaitError);
+    }
     if(!depthMatches(f,c.key))throw Error('Depth camera changed; restart calibration');
     const p=cameraPointNear(f,Math.max(0,Math.min(f.width-1,x)),Math.max(0,Math.min(f.height-1,y)));
     if(!p)throw Error('No depth near click; choose a solid part of the board');
@@ -190,7 +205,7 @@ export class DepthInput{
     const r=e.currentTarget.getBoundingClientRect(),f=this.displayed;
     try{
       if(!this.calibrating)return;
-      if(!f)throw Error('Waiting for a fresh camera/depth view');
+      if(!f){this.depthWaitError='Waiting for a newer camera/depth frame';throw Error(this.depthWaitError);}
       const x=Math.floor((e.clientX-r.left)/r.width*f.width),y=Math.floor((e.clientY-r.top)/r.height*f.height);
       this.sample(this.displayedMirrored?f.width-1-x:x,y);
     }catch(error){
@@ -272,7 +287,7 @@ export class DepthInput{
         const [u,v]=TARGETS[this.pointIndex()],x=u*width,y=v*height;
         const r=Math.max(16,width*.015);ctx.strokeStyle='#fff';ctx.lineWidth=Math.max(3,width/320);
         ctx.beginPath();ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);ctx.stroke();
-      }else this.reason='Calibration paused: fresh matching depth required';
+      }else this.reason=!this.client.fresh()?'Waiting for a newer depth frame':'Calibration paused: matching camera/output required';
     }else if(s.enabled){
       if(offline)this.reason='Live depth is unavailable during offline export';
       else if(!this.client.fresh()){

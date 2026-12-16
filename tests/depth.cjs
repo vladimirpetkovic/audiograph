@@ -226,6 +226,21 @@ async function pixels(page,coordinates){
     await page.evaluate(({matrix,points})=>{
       pro.depth.settings({near:.4,far:3,inset:1,calibration:{key:pro.depth.status().key,aspect:16/9,matrix,rms:0,points},enabled:true});
     },{matrix,points:math.pairs});
+    fixture.mode='stale';await page.waitForFunction(()=>pro.depth.status().state==='connected'&&!pro.depth.status().fresh);
+    const waitingPopup=page.waitForEvent('popup');
+    await page.locator('[data-property="depthCalibrate"]').click();
+    const waitingOutput=await waitingPopup;
+    assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),1,'A connected stream can open calibration while waiting for a current frame');
+    assert.match(await page.locator('[data-depth-panel] [role="status"]').textContent(),/Waiting for a newer depth frame/);
+    assert.ok((await pixels(page,[[.2,.2]]))[0][0]<200,'Delayed frames must not light calibration targets');
+    await page.locator('[aria-label="Calibration camera view"]').click();
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),0,'Delayed frames must not become calibration samples');
+    fixture.mode='live';
+    await page.waitForFunction(()=>pro.depth.status().fresh&&!/Waiting/.test(document.querySelector('.depth-dialog [role="status"]').textContent));
+    assert.equal(await page.evaluate(()=>pro.depth.status().sampledPoints),0,'Recovered frames clear the warning without accepting a sample');
+    assert.ok((await pixels(page,[[.2,.2]]))[0][0]>200,'Targets resume once current frames arrive');
+    await page.evaluate(()=>pro.depth.cancel());await waitingOutput.close();
+    console.log('PASS: connected calibration waits through delayed frames, rejects stale samples and clears recovered warnings');
     await page.evaluate(()=>pro.midi.inject([0x90,42,100]));await page.locator('[data-property="depthCalibrate"]').click();
     assert.equal(await page.evaluate(()=>pro.depth.status().calibrationPoint),null);
     assert.equal(await page.evaluate(()=>pro.midi.blackout()),true,'Calibration must never override Blackout');
