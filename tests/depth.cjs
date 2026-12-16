@@ -6,7 +6,7 @@ const server=http.createServer((req,res)=>{
   if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return res.writeHead(404).end();
   res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));
 });
-const fixture={mode:'live',sequence:0,shift:0,distance:1,focus:false,lens:1},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
+const fixture={mode:'live',sequence:0,shift:0,distance:1,focus:false,lens:1,connections:0},width=64,height=48,fx=48,fy=48,cx=32,cy=24;
 const matrix=[fx/width,0,cx/width,0,0,fy/height,cy/height,0,0,0,1,0];
 function packet(){
   const hasMask=fixture.mode==='person',sequence=++fixture.sequence,focus=fixture.lens*(fixture.focus?1+(sequence%2)*.005:1),
@@ -23,10 +23,10 @@ function packet(){
   return buffer;
 }
 const sockets=new WebSocketServer({server,path:'/depth'});
-sockets.on('connection',ws=>ws.on('message',()=>{
+sockets.on('connection',ws=>{fixture.connections++;ws.on('message',()=>{
   if(fixture.mode==='stopped')return;
   setTimeout(()=>{if(ws.readyState===1)ws.send(fixture.mode==='malformed'?Buffer.alloc(8):packet());},25);
-}));
+});});
 const scene={format:'audiograph-pro',version:21,settings:{background:'#40b070',ground:{enabled:false}},layers:[
   {id:'L',name:'Test',visible:true,opacity:1,blend:'source-over',nodes:[{id:'out',type:'output',props:{},x:0,y:0}],edges:[]}]};
 async function pixels(page,coordinates){
@@ -47,6 +47,30 @@ async function pixels(page,coordinates){
     await page.waitForFunction(()=>window.pro);
     await page.evaluate(p=>{pro.pause(true);pro.dissolve(false);pro.importProject(p);pro.workspace('map');},scene);
     assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255],'Without depth, normal output is unchanged');
+    await page.locator('[data-property="mapAddDepth"]').click();
+    const surfaceId=await page.evaluate(()=>pro.getProject().mapping.surfaces[0].id);
+    assert.equal(await page.locator('[data-map-cat="scene"] [data-depth-panel]').count(),0,'Depth controls are no longer global Output controls');
+    assert.ok(await page.locator('[data-map-cat="surface"] [data-property="depthConnect"]').isVisible());
+    if(process.env.AUDIOGRAPH_DEPTH_SHOT)await page.screenshot({path:process.env.AUDIOGRAPH_DEPTH_SHOT});
+    assert.equal(await page.locator('[data-property="surfGrid"]').count(),0,'A depth surface has no flat warp controls');
+    await page.locator('[data-property="surfSource"]').selectOption('1');
+    assert.equal(await page.evaluate(()=>pro.getProject().mapping.surfaces[0].source),1);
+    await page.locator('[data-property="surfSource"]').selectOption('all');
+    await page.locator('[data-property="surfName"]').fill('Performer');
+    await page.locator('[data-property="surfName"]').dispatchEvent('change');
+    await page.locator('[data-panel="map.scene"] .panel-head').click();
+    await page.getByRole('button',{name:'Duplicate',exact:true}).click();
+    await page.evaluate(()=>pro.depth.settings({near:.8}));
+    const copy=await page.evaluate(()=>pro.getProject().mapping.surfaces[1]);
+    assert.equal(copy.kind,'depth');assert.equal(copy.name,'Performer copy');
+    assert.equal(await page.evaluate(()=>pro.getProject().mapping.surfaces[0].depth.near),.4,'Duplicated depth settings are independent');
+    await page.locator(`[data-map-cat="scene"] [data-surface="${copy.id}"] button`).click();
+    await page.evaluate(id=>{pro.selectSurface(id);document.activeElement.blur();},surfaceId);
+    await page.keyboard.press('ArrowRight');
+    await page.locator('#mapOverlay').click({position:{x:20,y:20}});
+    await page.evaluate(id=>pro.selectSurface(id),surfaceId);
+    assert.equal(await page.evaluate(()=>pro.getProject().mapping.surfaces.length),1);
+    console.log('PASS: add/select/rename/duplicate/delete depth surfaces, compact Surface controls and safe mapping interactions');
     const math=await page.evaluate(async({matrix,packet})=>{
       const {calibrateDepth,projectDepth,decodeDepth,cleanDepth,depthKey,depthMatches,cameraPointNear}=await import('./depth.js');
       const pairs=[];
@@ -90,13 +114,47 @@ async function pixels(page,coordinates){
     }),/live recording/,'Offline export must surface live-depth incompatibility');
     const single=await page.evaluate(()=>pro.getProject());
     await page.evaluate(()=>{
-      const p=pro.getProject();p.mapping={...p.mapping,surfaces:[],projectors:{count:2,overlap:.15,gamma:2.2}};pro.importProject(p);
+      const p=pro.getProject();p.mapping={...p.mapping,projectors:{count:2,overlap:.15,gamma:2.2}};pro.importProject(p);
     });
     assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[0,0,0,255]);
     assert.match(await page.evaluate(()=>pro.depth.status().reason),/one projector/);
     single.mapping={...single.mapping,surfaces:single.mapping?.surfaces||[],projectors:{count:1,overlap:.15,gamma:2.2}};
     await page.evaluate(p=>pro.importProject(p),single);
     console.log('PASS: GPU depth reprojection preserves imagery inside the person and blanks background');
+    await page.evaluate(async()=>{
+      const {surface}=await import('./mapping.js'),p=pro.getProject(),cube=pro.mapping3d.surface3d('neighbor3d','3D neighbor');
+      cube.trackOn=false;
+      p.mapping.surfaces.unshift(surface('neighbor2d','2D neighbor',[[0,0],[.2,0],[.2,.2],[0,.2]]),cube);
+      p.mapping.surfaces.find(s=>s.kind==='depth').depth.enabled=false;pro.importProject(p);
+    });
+    const neighbors=await pixels(page,[[.08,.08],[.5,.5],[.9,.9]]);
+    assert.ok(neighbors[0][1]>100&&neighbors[1][1]>0,'Both 2D and 3D neighbors render without depth');
+    await page.evaluate(()=>pro.depth.settings({enabled:true}));
+    assert.deepEqual((await pixels(page,[[.08,.08]]))[0],neighbors[0],'Depth never clips another surface outside its mask');
+    await page.evaluate(()=>{
+      const p=pro.getProject();p.mapping.surfaces.find(s=>s.kind==='depth').opacity=0;pro.importProject(p);
+    });
+    assert.deepEqual(await pixels(page,[[.08,.08],[.5,.5],[.9,.9]]),neighbors,'Depth opacity applies only to its own surface');
+    await page.evaluate(()=>{
+      const p=pro.getProject();p.mapping.surfaces.find(s=>s.kind==='depth').opacity=.5;pro.importProject(p);
+    });
+    assert.ok((await pixels(page,[[.5,.5]]))[0][1]>neighbors[1][1],'Depth composites the selected imagery with per-surface opacity');
+    fixture.mode='stopped';await page.waitForTimeout(650);
+    assert.deepEqual(await pixels(page,[[.08,.08],[.5,.5],[.9,.9]]),neighbors,'Stale depth blanks only its surface, preserving 2D and 3D neighbors');
+    fixture.mode='live';await page.waitForFunction(()=>pro.depth.status().fresh);
+    await page.evaluate(p=>pro.importProject(p),single);
+    console.log('PASS: mixed 2D/3D/depth compositing, per-surface opacity and isolated stale blanking');
+    const connections=fixture.connections;
+    await page.locator('[data-panel="map.scene"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
+    await page.getByRole('button',{name:'Duplicate',exact:true}).click();
+    await page.evaluate(()=>{
+      const p=pro.getProject(),d=p.mapping.surfaces[1];d.opacity=0;d.depth.near=.6;pro.importProject(p);
+      pro.selectSurface(p.mapping.surfaces[0].id);
+    });
+    assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[64,176,112,255]);
+    assert.ok(await page.evaluate(()=>pro.depth.status().fresh));
+    assert.equal(fixture.connections,connections,'Multiple depth surfaces and selection changes reuse one live camera connection');
+    await page.evaluate(p=>pro.importProject(p),single);
     const old=await page.evaluate(()=>pro.depth.status().sequence);fixture.shift=12;
     await page.waitForFunction(sequence=>pro.depth.status().sequence>sequence+2,old);
     p=await pixels(page,[[.3,.5],[.75,.5]]);
@@ -123,14 +181,23 @@ async function pixels(page,coordinates){
     fixture.lens=1;await page.waitForTimeout(120);
     console.log('PASS: live movement while paused, explicit missing-mask failure, empty-room subtraction');
     const saved=await page.evaluate(()=>pro.getProject());
-    assert.deepEqual(await page.evaluate(()=>pro.validate(pro.getProject()).settings.depth),saved.settings.depth);
+    const savedDepth=saved.mapping.surfaces.find(s=>s.kind==='depth').depth;
+    assert.equal(saved.settings.depth,undefined,'Live depth belongs to a surface, not global output settings');
+    assert.deepEqual(await page.evaluate(()=>pro.validate(pro.getProject()).mapping.surfaces.find(s=>s.kind==='depth').depth),savedDepth);
+    const migrated=await page.evaluate(()=>{
+      const p=pro.getProject(),depth=p.mapping.surfaces.find(s=>s.kind==='depth').depth;
+      p.mapping.surfaces=p.mapping.surfaces.filter(s=>s.kind!=='depth');p.settings.depth=depth;
+      return pro.validate(p);
+    });
+    assert.equal(migrated.settings.depth,undefined);
+    assert.deepEqual(migrated.mapping.surfaces.find(s=>s.kind==='depth').depth,savedDepth,'Legacy projects retain depth settings and calibration as a surface');
     await page.evaluate(()=>{pro.depth.settings({near:.6});pro.undo();});
-    assert.equal(await page.evaluate(()=>pro.depth.settings().near),saved.settings.depth.near);
+    assert.equal(await page.evaluate(()=>pro.depth.settings().near),savedDepth.near);
     const shared=await page.evaluate(()=>pro.share.link()),other=await browser.newPage();
     await other.context().grantPermissions(['local-network-access']);
     await other.addInitScript(()=>localStorage.setItem('agpro.splash.hide','1'));await other.goto(shared);
-    await other.waitForFunction(()=>window.pro?.getProject().settings.depth);
-    assert.deepEqual(await other.evaluate(()=>pro.getProject().settings.depth),saved.settings.depth);
+    await other.waitForFunction(()=>window.pro?.getProject().mapping?.surfaces.some(s=>s.kind==='depth'));
+    assert.deepEqual(await other.evaluate(()=>pro.getProject().mapping.surfaces.find(s=>s.kind==='depth').depth),savedDepth);
     assert.equal(await other.evaluate(()=>pro.depth.status().state),'offline','Shared scenes never auto-connect hardware');
     assert.deepEqual((await pixels(other,[[.5,.5]]))[0],[0,0,0,255]);await other.close();
     const popup=page.waitForEvent('popup');await page.click('#output');const output=await popup;
@@ -152,7 +219,7 @@ async function pixels(page,coordinates){
     assert.deepEqual((await pixels(page,[[.5,.5]]))[0],[0,0,0,255]);
     console.log('PASS: save/share/undo, explicit connection, detached projector, stale frames and calibration targets');
     await page.evaluate(()=>pro.depth.settings({enabled:false}));
-    await page.locator('[data-panel="map.depth"] .panel-head').evaluate(el=>el.click());
+    await page.locator('[data-panel="map.surface"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
     assert.ok(await page.locator('[data-property="depthConnect"]').isVisible());
     await page.locator('[data-property="depthnear"]').fill('8');await page.locator('[data-property="depthnear"]').dispatchEvent('change');
     assert.equal(await page.evaluate(()=>pro.depth.settings().near),.4);
@@ -200,6 +267,23 @@ async function pixels(page,coordinates){
       await page.evaluate(()=>pro.depth.disconnect());
       console.log('PASS: actual Python synthetic bridge → browser depth input → GPU masked output');
     }
+    await page.evaluate(p=>{p.mapping={on:false,test:false,surfaces:[]};pro.importProject(p);pro.workspace('map');},scene);
+    await page.locator('[data-panel="map.scene"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
+    await page.locator('[data-property="mapAdd"]').click();
+    await page.locator('.map-menu [data-property="mapLayout"][data-value="Cube (3 faces)"]').click();
+    const flatBefore=await page.evaluate(()=>pro.mapping());
+    assert.equal(flatBefore.surfaces.length,3);
+    const point=await page.locator('#mapOverlay circle').first().boundingBox();
+    await page.mouse.move(point.x+point.width/2,point.y+point.height/2);await page.mouse.down();
+    await page.mouse.move(point.x+50,point.y+30,{steps:4});await page.mouse.up();
+    assert.notDeepEqual(await page.evaluate(()=>pro.mapping().surfaces[0].pts),flatBefore.surfaces[0].pts);
+    await page.evaluate(()=>pro.undo());
+    assert.deepEqual(await page.evaluate(()=>pro.mapping().surfaces[0].pts),flatBefore.surfaces[0].pts,'Flat surface editing and undo are preserved');
+    await page.locator('[data-panel="map.scene"] .panel-head').evaluate(el=>{if(el.getAttribute('aria-expanded')!=='true')el.click();});
+    await page.locator('[data-property="mapAdd3d"]').click();
+    await page.locator('.map-menu [data-property="mapPrimitive"][data-value="Cube"]').click();
+    assert.equal(await page.evaluate(()=>pro.mapping().surfaces.at(-1).kind),'3d','The 3D object menu still creates normal 3D surfaces');
+    console.log('PASS: existing 2D layout/point editing/undo and 3D surface creation');
     assert.deepEqual(errors,[]);
     await output.close();
     console.log('PASS: compact depth controls, surfaced invalid input, no browser errors');

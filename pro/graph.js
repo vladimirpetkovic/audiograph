@@ -2,7 +2,7 @@
 // Emitter modes by node type: each is one of the original Audiograph renderers.
 import {ATTRACTOR_LIST} from './attractors.js';
 import {EPI_LIST,POLAR_LIST,CA_LIST,SCOPE_LIST,LINE_STYLES,CELL_SHAPES} from './mathviz.js';
-import {cleanMapping} from './mapping.js';
+import {cleanMapping,depthSurface,MAX_SURFACES} from './mapping.js';
 import {SHADER_EXAMPLES,SHADER_DEFAULT,parseKnobs,knobDefault} from './shaderfx.js';
 import {TEMPLATE_NAMES} from './morph.js';
 import {legacyPosition} from './object-transform.js';
@@ -1213,8 +1213,16 @@ export function validate(input) {
     order(clean);return clean;
   });
   if(emitters>LIMITS.emitters)throw Error(`Limit: ${LIMITS.emitters} renderer nodes per project (each is an isolated GPU engine)`);
-  const mapping=cleanMapping(raw.mapping);
+  let mapping=cleanMapping(raw.mapping);
   const settings=cleanSceneSettings(raw.settings);
+  if(settings.depth){
+    mapping||={on:false,test:false,surfaces:[]};
+    if(mapping.surfaces.length>=MAX_SURFACES)throw Error('Remove a mapping surface before migrating legacy live depth');
+    let id='liveDepth';while(mapping.surfaces.some(s=>s.id===id))id+='x';
+    mapping.surfaces.push({...depthSurface(id),depth:settings.depth});
+    if(settings.depth.enabled)mapping.on=true;
+    delete settings.depth;
+  }
   return {format:'audiograph-pro',version:VERSION,layers,...(mapping&&{mapping}),...(settings&&{settings})};
 }
 // MIDI mappings: {knob key: 'cc:<channel>:<number>' | 'note:<channel>:<number>'} on nodes (and layers: opacity, visible).

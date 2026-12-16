@@ -3,9 +3,10 @@ import {DEPTH_URL,DEPTH_DEFAULTS,DepthClient,DepthRenderer,depthKey,depthMatches
 
 const TARGETS=[[.2,.2],[.5,.8],[.8,.2],[.2,.8],[.5,.2],[.8,.8],[.2,.5],[.8,.5],[.5,.5]];
 export class DepthInput{
-  constructor({getSettings,edit,message}){
+  constructor({getSettings,edit,message,client,onConnect=()=>{},onDisconnect=()=>{},onCalibrate=()=>{}}){
     this.getSettings=getSettings;this.edit=edit;this.message=message;
-    this.client=new DepthClient(()=>this.update());this.renderer=null;this.calibrating=null;
+    this.client=client||new DepthClient(()=>this.update());this.onConnect=onConnect;this.onDisconnect=onDisconnect;this.onCalibrate=onCalibrate;
+    this.renderer=null;this.calibrating=null;this.surfaceCanvas=null;
     this.lastPreview=0;this.displayed=null;this.reason='';this.calibrationError='';this.status=null;this.preview=null;
     this.url=localStorage.getItem('agpro.depth.url')||DEPTH_URL;
   }
@@ -14,10 +15,11 @@ export class DepthInput{
   set(patch,label){this.edit(cleanDepth({...this.settings(),...patch}),label);}
   active(){return this.client.running||this.settings().enabled||!!this.calibrating;}
   connect(){
+    this.onConnect(this.url);
     this.calibrating=null;this.calibrationError='';this.displayed=null;this.renderer?.clearBackground();
     this.client.connect(this.url);localStorage.setItem('agpro.depth.url',this.url);
   }
-  disconnect(){this.calibrating=null;this.calibrationError='';this.displayed=null;this.client.disconnect();this.renderer?.clearBackground();}
+  disconnect(){this.onDisconnect();this.calibrating=null;this.calibrationError='';this.displayed=null;this.client.disconnect();this.renderer?.clearBackground();}
   update(){
     if(!this.status?.isConnected)return;
     const c=this.client,f=c.frame;
@@ -29,6 +31,7 @@ export class DepthInput{
   begin(width,height,projectors=1){
     if(projectors!==1)throw Error('Live depth requires one projector');
     if(!this.client.fresh())throw Error('Connect a fresh depth stream first');
+    this.onCalibrate();
     this.calibrating={points:[],key:depthKey(this.client.frame),aspect:width/height,error:''};this.calibrationError='';
     this.reason='';this.message('Align a matte target with each cross; use at least three different distances');
     this.update();
@@ -52,8 +55,9 @@ export class DepthInput{
     }
     this.update();
   }
-  panel(root,{width,height,projectors=1}){
-    const s=this.settings(),{root:section,body}=ui.panel({id:'map.depth',title:'Live depth',open:false});section.dataset.depthPanel='';root.append(section);
+  panel(root,{width,height,projectors=1,embedded=false}){
+    const s=this.settings(),parts=embedded?{root:ui.el('div','map-sub')}:ui.panel({id:'map.depth',title:'Live depth',open:false});
+    const section=parts.root,body=parts.body||section;section.dataset.depthPanel='';root.append(section);
     const url=ui.el('input');url.type='text';url.value=this.url;url.dataset.property='depthURL';url.setAttribute('aria-label','Depth bridge');
     url.onchange=()=>{this.url=url.value.trim();};body.append(ui.field('Bridge',url));
     const row=ui.el('div','map-actions');body.append(row);
@@ -104,9 +108,8 @@ export class DepthInput{
     button(controls,'Clear','depthClear',()=>{this.calibrating=null;this.calibrationError='';this.set({enabled:false,calibration:null},'Depth calibration cleared');});
     this.update();
   }
-  output(ctx,width,height,{offline=false,projectors=1}={}){
+  updatePreview(){
     const s=this.settings(),f=this.client.frame;
-    this.reason='';
     if(this.preview?.isConnected&&performance.now()-this.lastPreview>100){
       this.lastPreview=performance.now();
       const p=this.preview,x=p.getContext('2d');x.clearRect(0,0,p.width,p.height);
@@ -117,7 +120,14 @@ export class DepthInput{
         }catch(error){this.reason=error.message;this.message(error.message,true);}
       }else this.displayed=null;
     }
-    const black=()=>{ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);};
+  }
+  output(ctx,width,height,{offline=false,projectors=1,transparent=false}={}){
+    const s=this.settings(),f=this.client.frame;this.reason='';this.updatePreview();
+    const black=()=>{
+      ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+      if(transparent)ctx.clearRect(0,0,width,height);
+      else{ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);}
+    };
     if((s.enabled||this.calibrating)&&projectors!==1){
       black();this.reason='Projection blanked: live depth requires one projector';this.update();return;
     }
@@ -134,9 +144,18 @@ export class DepthInput{
       else if(s.isolation==='person'&&!f.mask)this.reason='Projection blanked: provider has no person mask';
       else if(s.isolation==='background'&&(!this.renderer?.background||!depthMatches(f,this.renderer.background.key)))this.reason='Projection blanked: capture the empty room';
       if(this.reason)black();
-      else try{this.graphics().apply(ctx,f,s,width,height);}
+      else try{this.graphics().apply(ctx,f,s,width,height,{transparent});}
       catch(error){black();this.reason=error.message;this.message(error.message,true);}
     }
     this.update();
   }
+  renderSurface(ctx,s,image,width,height,options){
+    if(!this.settings().enabled||!image)return;
+    const c=this.surfaceCanvas||(this.surfaceCanvas=document.createElement('canvas'));
+    if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
+    const x=c.getContext('2d');x.clearRect(0,0,width,height);x.drawImage(image,0,0,width,height);
+    this.output(x,width,height,{...options,transparent:true});
+    ctx.save();ctx.globalAlpha=s.opacity;ctx.globalCompositeOperation='lighter';ctx.drawImage(c,0,0);ctx.restore();
+  }
+  dispose(){this.renderer?.dispose();this.renderer=null;this.preview=null;this.status=null;this.surfaceCanvas=null;}
 }

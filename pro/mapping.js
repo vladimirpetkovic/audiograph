@@ -1,4 +1,5 @@
 import {clean3d,render3d,cleanAuto,cleanAiTex} from './map3d.js';
+import {cleanDepth} from './depth.js';
 // Projection mapping: the finished picture (or one layer) is cropped, masked and warped onto surfaces.
 // A surface is a grid of control points in output space (0–1). A 1×1 grid is a true perspective corner pin
 // (homography); bigger grids bend smoothly through every point (Catmull-Rom) for curved or uneven walls.
@@ -12,6 +13,7 @@ export function gridPoints(cols,rows,q=[[0,0],[1,0],[1,1],[0,1]]){
 function bilinear(q,u,v){const a=[q[0][0]+(q[1][0]-q[0][0])*u,q[0][1]+(q[1][1]-q[0][1])*u],b=[q[3][0]+(q[2][0]-q[3][0])*u,q[3][1]+(q[2][1]-q[3][1])*u];return [a[0]+(b[0]-a[0])*v,a[1]+(b[1]-a[1])*v];}
 export function corners(s){const c=s.cols,r=s.rows,w=c+1;return [s.pts[0],s.pts[c],s.pts[r*w+c],s.pts[r*w]];}
 export function surface(id,name,q,extra={}){return {id,name,source:'all',cols:1,rows:1,pts:gridPoints(1,1,q),crop:[0,0,1,1],opacity:1,feather:0,mask:'rect',...extra};}
+export function depthSurface(id,name='Live depth'){return {id,name,kind:'depth',source:'all',opacity:1,depth:cleanDepth()};}
 // Change the grid size while keeping the surface's current shape.
 export function regrid(s,cols,rows){
   const old={...s},sample=(u,v)=>pointAt(old,u,v),pts=[];
@@ -28,6 +30,9 @@ export function cleanMapping(m){
     if(!s||typeof s!=='object')throw Error('Invalid mapping surface');
     const id=String(s.id);if(!ID.test(id)||ids.has(id))throw Error('Invalid mapping surface ID');ids.add(id);
     if(s.kind==='3d')return clean3d({...s,id});
+    if(s.kind==='depth')return {...depthSurface(id,typeof s.name==='string'&&s.name.trim()?s.name.slice(0,40):'Live depth'),
+      source:s.source==='ai'?'ai':s.source==='all'||s.source===undefined?'all':Math.round(num(s.source,1,4,1)),
+      opacity:num(s.opacity,0,1,1),depth:cleanDepth(s.depth),...cleanAiTex(s.ai)};
     if(s.kind!==undefined&&s.kind!=='2d')throw Error('Invalid mapping surface kind');
     const cols=Math.round(num(s.cols,1,MAX_GRID,1)),rows=Math.round(num(s.rows,1,MAX_GRID,1));
     if(!Array.isArray(s.pts)||s.pts.length!==(cols+1)*(rows+1))throw Error('Mapping surface points do not match its grid');
@@ -128,6 +133,11 @@ export function render(ctx,mapping,sources,W,H,time=0,sig=null){
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.filter='none';ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.restore();
   mapping.surfaces.forEach((s,index)=>{
     const img=sources(s.source,s);if(!img&&!mapping.test)return;
+    if(s.kind==='depth'){
+      let tex=img;if(mapping.test){tex=scratch('depth-card',W,H);testCard(tex.getContext('2d'),W,H,s,index);}
+      if(typeof sig?.depthRender!=='function')throw Error('Live depth renderer unavailable');
+      sig.depthRender(ctx,s,tex,W,H);return;
+    }
     if(s.kind==='3d'){let tex=img;if(mapping.test){tex=scratch('3d-card',W,H);testCard(tex.getContext('2d'),W,H,s,index);}render3d(ctx,s,tex,W,H,time,mapping.test,sig);return;}
     const [l,t,r,b]=s.crop,cw=Math.max(2,Math.round((r-l)*W)),ch=Math.max(2,Math.round((b-t)*H)),c=scratch(s.id,cw,ch),x=c.getContext('2d');
     x.globalCompositeOperation='source-over';x.clearRect(0,0,cw,ch);

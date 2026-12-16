@@ -269,7 +269,7 @@ export class DepthRenderer{
     if(gl.getError()!==gl.NO_ERROR)throw Error('Depth projection GPU error');
     return this.canvas;
   }
-  apply(ctx,f,s,width,height){
+  apply(ctx,f,s,width,height,{transparent=false}={}){
     let source=this.render(f,s,width,height);
     // Erode the projected mask rather than blurring light onto the background.
     const r=Math.round(s.inset);
@@ -283,6 +283,10 @@ export class DepthRenderer{
     const c=this.image;if(c.width!==width||c.height!==height){c.width=width;c.height=height;}
     const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(ctx.canvas,0,0);
     x.globalCompositeOperation='destination-in';x.drawImage(source,0,0);x.globalCompositeOperation='source-over';
-    ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);ctx.drawImage(c,0,0);
+    ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+    if(transparent)ctx.clearRect(0,0,width,height);
+    else{ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);}
+    ctx.drawImage(c,0,0);
   }
+  dispose(){for(const texture of this.textures)this.gl.deleteTexture(texture);this.gl.deleteProgram(this.program);this.gl.getExtension('WEBGL_lose_context')?.loseContext();}
 }

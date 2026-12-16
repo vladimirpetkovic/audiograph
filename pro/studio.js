@@ -42,7 +42,7 @@ import earcut from './vendor/earcut.js';
 import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js';
 import {createTour,startScene} from './tour.js';
 import {DepthInput} from './depth-panel.js';
-import {depthKey} from './depth.js';
+import {depthKey,DepthClient,DEPTH_DEFAULTS} from './depth.js';
 
 const $=id=>document.getElementById(id),el=ui.el;
 const catOf=type=>CATEGORIES.find(c=>c.id===TYPES[type].category);
@@ -131,11 +131,34 @@ const graph=()=>state.layers.find(g=>g.id===active)||state.layers[0];
 const findNode=id=>{for(const g of state.layers){const n=g.nodes.find(n=>n.id===id);if(n)return n;}};
 function message(text,error=false,source='action'){statusSource=source;$('status').textContent=text;$('status').classList.toggle('error',error);}
 function attempt(fn){try{return fn();}catch(error){message(error.message,true);return false;}}
-const depthInput=new DepthInput({getSettings:()=>state.settings.depth,
-  edit:(depth,label)=>edit(p=>{p.settings.depth=depth;},label),message});
+const depthInputs=new Map();
+const depthSource=new DepthClient(()=>{for(const d of depthInputs.values())d.update();});
+function resetDepthSession(url){
+  for(const d of depthInputs.values()){d.calibrating=null;d.calibrationError='';d.displayed=null;d.reason='';if(url)d.url=url;d.renderer?.clearBackground();}
+}
+function depthFor(id){
+  if(!state.mapping?.surfaces.some(s=>s.id===id&&s.kind==='depth'))throw Error('Missing live depth surface');
+  if(!depthInputs.has(id))depthInputs.set(id,new DepthInput({
+    client:depthSource,getSettings:()=>state.mapping?.surfaces.find(s=>s.id===id)?.depth,
+    edit:(depth,label)=>mapEdit(m=>{const s=m.surfaces.find(s=>s.id===id);if(!s)throw Error('Missing live depth surface');s.depth=depth;},label),
+    message,onConnect:resetDepthSession,onDisconnect:resetDepthSession,
+    onCalibrate:()=>{for(const [key,d] of depthInputs)if(key!==id)d.calibrating=null;}
+  }));
+  return depthInputs.get(id);
+}
+function selectedDepth(create=false){
+  let s=selSurface();if(s?.kind!=='depth')s=state.mapping?.surfaces.find(s=>s.kind==='depth');
+  if(!s&&create){addMapDepth();s=selSurface();}
+  return s?depthFor(s.id):null;
+}
+const depthActive=()=>depthSource.running||state.mapping?.surfaces.some(s=>s.kind==='depth'&&s.depth.enabled)||!!depthCalibrating();
+const depthCalibrating=()=>[...depthInputs.values()].find(d=>d.calibrating);
 
 // ---------- project state ----------
 function reconcile(){
+  const depthIDs=new Set(state.mapping?.surfaces.filter(s=>s.kind==='depth').map(s=>s.id));
+  for(const [id,d] of depthInputs)if(!depthIDs.has(id)){d.dispose();depthInputs.delete(id);}
+  if(!depthIDs.size&&depthSource.running)depthSource.disconnect();
   syncSceneResolution();
   const emitterIDs=new Set(state.layers.flatMap(g=>g.nodes.filter(n=>isEngine(n.type)).map(n=>n.id)));
   if(state.layers.some(g=>g.visible&&g.nodes.some(n=>['waveform3d','cloner'].includes(n.type)&&!n.bypass)))emitterIDs.add('__ground');
@@ -1859,10 +1882,12 @@ function drawFrame(time,dt){
   endSceneLighting();out.globalAlpha=1;out.globalCompositeOperation='source-over';
   if(mapped)mapTime=time;
   if(previewImg){previewCtx.globalAlpha=1;previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.drawImage(shadeScene('__nodePreview',previewImg,state.settings.lighting,rigidChanged),0,0,WIDTH,HEIGHT);}
-  else if(mapped)mapping.render(previewCtx,remoteDim(map3d.driftMapping(state.mapping,autoClock,mapAutoValues)),(src,sf)=>src==='ai'?aiTexOf(sf):src==='all'?program:mappingLayerImages.get(state.layers[src-1]?.id)||null,WIDTH,HEIGHT,time,{bands:A.bands,pulse:A.beatPulse,beat:clockBeat(time),bpm:clock.bpm,song:clock.source==='song'?songNow:null,cam:camMapFrame(),tagShow:tagMode?mapSel:null,res:exporting?1:mapLoad.res});
+  else if(mapped)mapping.render(previewCtx,remoteDim(map3d.driftMapping(state.mapping,autoClock,mapAutoValues)),(src,sf)=>src==='ai'?aiTexOf(sf):src==='all'?program:mappingLayerImages.get(state.layers[src-1]?.id)||null,WIDTH,HEIGHT,time,{bands:A.bands,pulse:A.beatPulse,beat:clockBeat(time),bpm:clock.bpm,song:clock.source==='song'?songNow:null,cam:camMapFrame(),tagShow:tagMode?mapSel:null,res:exporting?1:mapLoad.res,
+    depthRender:(ctx,s,img,w,h)=>depthFor(s.id).renderSurface(ctx,s,img,w,h,{offline:exporting,projectors:state.mapping?.projectors?.count??1})});
   dissolveDraw(paused?0:dt);
-  depthInput.output(previewCtx,WIDTH,HEIGHT,{offline:exporting,projectors:state.mapping?.projectors?.count??1});
-  if(paused&&depthInput.active())blackout.level=blackout.on?1:0;
+  for(const d of depthInputs.values()){if(!d.settings().enabled&&!d.calibrating)d.reason='';d.updatePreview();d.update();}
+  depthCalibrating()?.output(previewCtx,WIDTH,HEIGHT,{offline:exporting,projectors:state.mapping?.projectors?.count??1});
+  if(paused&&depthActive())blackout.level=blackout.on?1:0;
   else blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
   if(blackout.level>0){previewCtx.globalAlpha=Math.min(1,blackout.level*1.02);previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.globalAlpha=1;}
   frame++;
@@ -2015,7 +2040,7 @@ function loop(now,fromOutput){
   if(frame%60===59)releaseCameraIfUnused();
   const fps=frameCap(),period=1000/fps;
   if(!lastTime||fps!==lastFrameCap){nextDrawAt=lastTime?Math.max(lastTime+period,now):now;lastFrameCap=fps;}
-  if(!pageHidden&&(!paused||depthInput.active())&&!exporting&&!document.body.classList.contains('splash-on')&&now>=nextDrawAt-1){
+  if(!pageHidden&&(!paused||depthActive())&&!exporting&&!document.body.classList.contains('splash-on')&&now>=nextDrawAt-1){
     const dt=lastTime?Math.min(.1,(now-lastTime)/1000):1/fps;
     if(lastTime)mapLoadStep((now-lastTime)/1000);if(!paused)elapsed+=dt;lastTime=now;
     nextDrawAt=Math.max(nextDrawAt+period,now+period/2);
@@ -3383,7 +3408,7 @@ async function seekVideos(t){
     const done=()=>{clearTimeout(k);v.removeEventListener('seeked',done);r();},k=setTimeout(done,1500);v.addEventListener('seeked',done);v.currentTime=to;})));
 }
 async function exportVideo(cfg,{file=null,onProgress=()=>{}}={}){
-  if(depthInput.settings().enabled||depthInput.calibrating)throw Error('Turn off live depth for offline export; use live recording to capture projection');
+  if(state.mapping?.surfaces.some(s=>s.kind==='depth'&&s.depth.enabled)||depthCalibrating())throw Error('Turn off live depth for offline export; use live recording to capture projection');
   if(!exportSupported())throw Error('Video export needs WebCodecs: use Chrome, Edge or Safari 17+');
   if(recorder)throw Error('Stop recording first');
   if(exporting)throw Error('An export is already running');
@@ -3843,7 +3868,7 @@ $('output').onclick=()=>{
   message(n>1?`${outWins.length} projector windows open · move each to its projector and double-click for fullscreen`:'Output window open · move it to the projector and double-click for fullscreen');
 };
 addEventListener('pagehide',()=>{for(const w of outWins)if(!w.closed)w.close();});
-addEventListener('pagehide',()=>depthInput.disconnect());
+addEventListener('pagehide',()=>{resetDepthSession();depthSource.disconnect();});
 $('snap').onclick=()=>preview.toBlob(blob=>{if(!blob)return message('Snapshot failed',true);const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`audiograph-pro-${Date.now()}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);message('Snapshot saved');},'image/png');
 $('fullscreen').onclick=toggleFullscreen;
 $('undo').onclick=undo;$('redo').onclick=redo;$('addLayer').onclick=addLayer;
@@ -4181,7 +4206,8 @@ const mapGiz={target:'object',tool:null};
 const gizOn=s=>s?.kind==='3d'&&mapGiz.tool&&(mapGiz.target!=='box'||s.projection==='box');
 let mapTime=0,mapMode=false,mapSel=null,mapPt=-1,mapDrag=null,mapSnap=localStorage.getItem('agpro.mapSnap')!=='0',mapSnapAt=null;
 // Snap: a dragged point (or a moved surface's nearest point) sticks to points of other surfaces and to the frame corners within 12 px. Hold Alt to drag freely.
-function snapTargets(m,skip){const t=[[0,0],[1,0],[1,1],[0,1]];for(const s of m.surfaces)if(s.kind!=='3d'&&s.id!==skip)t.push(...s.pts);return t;}
+const flatSurface=s=>s.kind!=='3d'&&s.kind!=='depth';
+function snapTargets(m,skip){const t=[[0,0],[1,0],[1,1],[0,1]];for(const s of m.surfaces)if(flatSurface(s)&&s.id!==skip)t.push(...s.pts);return t;}
 function snapPoint(p,targets,r){let best=12,hit=null;for(const q of targets){const d=Math.hypot((q[0]-p[0])*r.width,(q[1]-p[1])*r.height);if(d<best){best=d;hit=q;}}return hit;}
 const overlay=$('mapOverlay'),SVGNS='http://www.w3.org/2000/svg';
 const curMap=()=>state.mapping||{on:false,test:false,surfaces:[]};
@@ -4229,6 +4255,11 @@ function addMapLayout(k){
     for(const t of add){t.id=newSurfaceId(x);x.surfaces.push(t);}x.on=true;if(add.length)mapSel=add[0].id;mapPt=-1;},'Added layout: '+k);
 }
 function addMap3d(props){mapEdit(x=>{const id=newSurfaceId(x);x.surfaces.push(Object.assign(map3d.surface3d(id,props.name),props.primitive?{primitive:props.primitive}:{}));x.on=true;mapSel=id;mapPt=-1;},'Added 3D object: '+props.name);}
+function focusDepthSurface(){localStorage.setItem('agpro.panel.map.scene','0');localStorage.setItem('agpro.panel.map.surface','1');}
+function addMapDepth(){
+  focusDepthSurface();
+  mapEdit(x=>{if(x.surfaces.length>=mapping.MAX_SURFACES)throw Error('Surface limit reached');const id=newSurfaceId(x);x.surfaces.push(mapping.depthSurface(id));x.on=true;mapSel=id;mapPt=-1;},'Added live depth surface');
+}
 function loadMapModel(){
   const f=el('input');f.type='file';f.accept='.obj,.fbx,.usd,.usda,.usdc,.usdz,.glb,.gltf';
   f.onchange=async()=>{const file=f.files[0];if(!file)return;try{const md=await map3d.loadModel(file),asset=await putAsset(file).catch(()=>'');
@@ -4247,7 +4278,6 @@ function renderMapSections(root){
   const m=curMap(),s=selSurface();
   // Scene: mapping switches, the layers it draws from, and the surfaces.
   const scene=mapCat(root,'scene'),out=sub(scene,'Output');
-  depthInput.panel(out,{width:WIDTH,height:HEIGHT,projectors:m.projectors?.count??1});
   out.append(ui.field('Mapping',ui.toggle({value:m.on,labels:['On','Off'],property:'mapOn',onChange:v=>mapEdit(x=>{x.on=v;if(v&&!x.surfaces.length){x.surfaces=mapping.PRESETS['Single screen']();mapSel=x.surfaces[0].id;}},v?'Mapping on':'Mapping off')})));
   out.append(ui.field('Test card',ui.toggle({value:m.test,labels:['Show','Hide'],property:'mapTest',onChange:v=>mapEdit(x=>{x.test=v;if(v&&!x.surfaces.length){x.surfaces=mapping.PRESETS['Single screen']();mapSel=x.surfaces[0].id;}},v?'Test card on':'Test card off')})));
   {const P=m.projectors||{count:1,overlap:.15,gamma:2.2},setP=(k,v,label)=>mapEdit(x=>{x.projectors={...(x.projectors||{count:1,overlap:.15,gamma:2.2}),[k]:v};},label);
@@ -4285,19 +4315,20 @@ function renderMapSections(root){
   m.surfaces.forEach((x,i)=>{
     const row=el('div','surf-row'+(x.id===mapSel?' sel':''));row.dataset.surface=x.id;
     const del=el('button','','×');del.type='button';del.title='Delete surface';del.onclick=e=>{e.stopPropagation();mapEdit(mm=>{mm.surfaces=mm.surfaces.filter(y=>y.id!==x.id);},'Deleted surface');};
-    row.append(el('span','n',`${i+1}. ${x.name}`),el('span','src',(x.kind==='3d'?'3D · ':'')+(x.source==='all'?'All':x.source==='ai'?'AI texture':'Layer '+x.source)),del);
-    row.onclick=()=>{mapSel=x.id;mapPt=-1;renderMapPanel();renderOverlay();};list.append(row);
+    row.append(el('span','n',`${i+1}. ${x.name}`),el('span','src',(x.kind==='3d'?'3D · ':x.kind==='depth'?'Depth · ':'2D · ')+(x.source==='all'?'All':x.source==='ai'?'AI texture':'Layer '+x.source)),del);
+    row.onclick=()=>{mapSel=x.id;mapPt=-1;if(x.kind==='depth')focusDepthSurface();renderMapPanel();renderOverlay();};list.append(row);
   });
   ls.append(list);
   const acts=el('div','map-actions');ls.append(acts);
   const btn=(label,title,fn,dis=false)=>{const b=el('button','mbtn',label);b.type='button';b.title=title;b.disabled=dis;b.onclick=fn;acts.append(b);return b;};
   const full=m.surfaces.length>=mapping.MAX_SURFACES;
-  const add=btn('+ Surface','Add flat surfaces from a layout',()=>mapMenu(add,'Add surfaces',Object.keys(mapping.PRESETS).map(k=>{const n=mapping.PRESETS[k]().length;
+  const add=btn('+ 2D Surface','Add flat surfaces from a layout',()=>mapMenu(add,'Add surfaces',Object.keys(mapping.PRESETS).map(k=>{const n=mapping.PRESETS[k]().length;
     return {label:k,hint:n>1?n+' surfaces':'',property:'mapLayout',disabled:m.surfaces.length+n>mapping.MAX_SURFACES,run:()=>addMapLayout(k)};})),full);add.dataset.property='mapAdd';
-  const add3=btn('+ 3D object','Add a 3D object to project onto',()=>mapMenu(add3,'Add a 3D object',[
+  const add3=btn('+ 3D Object','Add a 3D object to project onto',()=>mapMenu(add3,'Add a 3D object',[
     {label:'Load model…',hint:'OBJ · FBX · USD · glTF',property:'mapLoadModel',run:loadMapModel},
     ...map3d.PRIMITIVES.map(p=>({label:p,property:'mapPrimitive',run:()=>addMap3d({primitive:p,name:p})}))]),full);add3.dataset.property='mapAdd3d';
-  if(s)btn('Duplicate','Copy the selected surface',()=>mapEdit(x=>{const id=newSurfaceId(x),c=clone(s);c.id=id;c.name=s.name+' copy';if(c.kind!=='3d')c.pts=c.pts.map(([a,b])=>[a+.03,b+.03]);x.surfaces.push(c);mapSel=id;},'Duplicated surface'),m.surfaces.length>=mapping.MAX_SURFACES);
+  const addDepth=btn('+ Live Depth','Add a live depth surface',addMapDepth,full);addDepth.dataset.property='mapAddDepth';
+  if(s)btn('Duplicate','Copy the selected surface',()=>mapEdit(x=>{const id=newSurfaceId(x),c=clone(s);c.id=id;c.name=s.name+' copy';if(flatSurface(c))c.pts=c.pts.map(([a,b])=>[a+.03,b+.03]);x.surfaces.push(c);mapSel=id;},'Duplicated surface'),m.surfaces.length>=mapping.MAX_SURFACES);
   if(!s)return;
   // Surface: what the selected surface is and what it shows.
   const upd=(fn,label)=>mapEdit(x=>{const t=x.surfaces.find(y=>y.id===s.id);if(t)fn(t);},label);
@@ -4312,6 +4343,11 @@ function renderMapSections(root){
     const nt=el('p','insp-note ai-tex-note','');nt.dataset.surf=s.id;info.append(nt);
     info.append(el('p','insp-note tip','The AI bridge (ai/start.command) paints this prompt as the surface\'s picture; every effect, mask and post FX still runs on top. Evolve paints a new variation on each section of the song. Without the bridge a stand-in coloured from the prompt is shown.'));}
   if(s.kind==='3d'){renderMap3d(root,ss,info,s,upd,liveSurf);return;}
+  if(s.kind==='depth'){
+    const k=el('div','knob-grid');k.append(ui.knob({label:'Opacity',min:0,max:100,step:1,value:Math.round(s.opacity*100),def:100,unit:'%',property:'surfOpacity',
+      onInput:v=>liveSurf(t=>{t.opacity=v/100;}),onChange:()=>liveCommit('Surface opacity')}));info.append(k);
+    depthFor(s.id).panel(ss,{width:WIDTH,height:HEIGHT,projectors:m.projectors?.count??1,embedded:true});return;
+  }
   const grid=el('select');grid.dataset.property='surfGrid';for(const [c,r,l] of [[1,1,'Flat · 4 corners'],[2,1,'Bend sideways · 2×1'],[2,2,'Curved · 3×3 points'],[3,2,'Curved · 4×3 points'],[3,3,'Curved · 4×4 points'],[4,4,'Fine · 5×5 points']])grid.append(new Option(l,c+'x'+r));
   grid.append(new Option('Cube cap · wrap sides','cap'));
   grid.value=s.wrap==='cap'?'cap':s.cols+'x'+s.rows;if(!grid.value){grid.append(new Option(`${s.cols}×${s.rows}`,s.cols+'x'+s.rows));grid.value=s.cols+'x'+s.rows;}
@@ -4590,11 +4626,12 @@ function renderOverlay(){
   if(object){if(object.G.front)drawGizmoHandles(object.G,objectGizmo.tool,k,objectGizmo.drag?.h.axis??-1);return;}
   const P=p=>`${(p[0]*WIDTH).toFixed(1)},${(p[1]*HEIGHT).toFixed(1)}`;
   for(const s of m.surfaces){
-    if(s.kind==='3d')continue;
+    if(!flatSurface(s))continue;
     const sel=s.id===mapSel,poly=svg('polygon',{class:'surf'+(sel?' sel':''),points:mapping.outline(s,s.cols*s.rows>1?16:1).map(P).join(' ')});poly.dataset.surface=s.id;overlay.append(poly);
     const c=mapping.pointAt(s,.5,.5),t=svg('text',{x:c[0]*WIDTH,y:c[1]*HEIGHT,'text-anchor':'middle','font-size':13*k});t.textContent=s.name;overlay.append(t);
   }
   const s=selSurface();if(!s)return;
+  if(s.kind==='depth')return;
   if(s.kind==='3d'){const hit=svg('rect',{x:0,y:0,width:WIDTH,height:HEIGHT,fill:'transparent','pointer-events':'all'});overlay.append(hit);
     if(calibMode){let d='';const hs=map3d.calibHandles(s,WIDTH,HEIGHT,mapTime);for(const h of hs)if(h.front)d+=`M${h.x.toFixed(1)},${h.y.toFixed(1)}L${h.tx.toFixed(1)},${h.ty.toFixed(1)}`;overlay.append(svg('path',{class:'cal-line',d}));
       for(const h of hs){if(h.front)overlay.append(svg('circle',{class:'cal-model',cx:h.x,cy:h.y,r:3*k}));const c=svg('circle',{class:'cpt'+(mapDrag?.kind==='cal'&&mapDrag.i===h.i?' on':''),cx:h.tx,cy:h.ty,r:7*k});c.dataset.calib=h.i;overlay.append(c);
@@ -4631,10 +4668,10 @@ overlay.addEventListener('pointerdown',ev=>{
     let lh=null,best=14;for(const h of map3d.latticeHandles(s,WIDTH,HEIGHT,mapTime)){const d=Math.hypot((h.x/WIDTH-x)*r.width,(h.y/HEIGHT-y)*r.height);if(h.front&&d<best){best=d;lh=h;}}
     if(lh){mapDrag={kind:'lat',id:s.id,h:lh.id,depth:lh.depth,x,y,d0:[...s.lattice.d]};overlay.setPointerCapture(ev.pointerId);renderOverlay();return;}
     mapDrag={kind:'camera',id:s.id,x,y,camera:clone(s.camera),pan:ev.shiftKey||ev.button===2};overlay.setPointerCapture(ev.pointerId);return;}let hit=-1;
-  if(s){let best=16;s.pts.forEach((p,i)=>{const d=Math.hypot((p[0]-x)*r.width,(p[1]-y)*r.height);if(d<best){best=d;hit=i;}});}
+  if(s&&flatSurface(s)){let best=16;s.pts.forEach((p,i)=>{const d=Math.hypot((p[0]-x)*r.width,(p[1]-y)*r.height);if(d<best){best=d;hit=i;}});}
   if(hit>=0){mapPt=hit;mapDrag={kind:'pt',id:s.id,i:hit};}
   else{
-    const under=[...m.surfaces].reverse().find(t=>t.kind!=='3d'&&mapping.inside(t,x,y));
+    const under=[...m.surfaces].reverse().find(t=>flatSurface(t)&&mapping.inside(t,x,y));
     if(!under){mapSel=null;mapPt=-1;renderMapPanel();renderOverlay();return;}
     mapSel=under.id;mapPt=-1;mapDrag={kind:'move',id:under.id,x,y,pts:clone(under.pts)};renderMapPanel();
   }
@@ -4694,7 +4731,7 @@ sensors.onMidiMessage(m=>{if(m.kind==='on'&&m.num>=36&&m.num<=44&&state.mapping?
 function mapKey(e){
   if(!mapMode||!mapSel)return false;const s=selSurface();if(!s)return false;
   const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
-  if(d&&s.kind!=='3d'){e.preventDefault();const st=(e.shiftKey?10:1);mapEdit(x=>{const t=x.surfaces.find(y=>y.id===s.id);const idx=mapPt>=0?[mapPt]:t.pts.map((_,i)=>i);for(const i of idx)t.pts[i]=[round4(t.pts[i][0]+d[0]*st/WIDTH),round4(t.pts[i][1]+d[1]*st/HEIGHT)];},'Nudged mapping');return true;}
+  if(d&&flatSurface(s)){e.preventDefault();const st=(e.shiftKey?10:1);mapEdit(x=>{const t=x.surfaces.find(y=>y.id===s.id);const idx=mapPt>=0?[mapPt]:t.pts.map((_,i)=>i);for(const i of idx)t.pts[i]=[round4(t.pts[i][0]+d[0]*st/WIDTH),round4(t.pts[i][1]+d[1]*st/HEIGHT)];},'Nudged mapping');return true;}
   const gk={w:'move',e:'rotate',r:'scale',q:null}[e.key.toLowerCase()];
   if(s.kind==='3d'&&gk!==undefined&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setGizmo(gk,mapGiz.target==='box'&&s.projection!=='box'?'object':mapGiz.target);return true;}
   if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();mapEdit(x=>{x.surfaces=x.surfaces.filter(y=>y.id!==s.id);},'Deleted surface');return true;}
@@ -5177,14 +5214,15 @@ $('tourButton').onclick=()=>mapMenu($('tourButton'),'Tutorials',[
   {label:'First Mile',property:'tourFirst',run:()=>tour.start()},
   ...SPLASH_ITEMS.filter(([id])=>SPLASH_GUIDES[id]).map(([id])=>({label:SPLASH_GUIDES[id].title,property:GUIDE_PROPS[id]||'tour'+id[0].toUpperCase()+id.slice(1),run:()=>openGuide(id)}))]);
 window.pro={
-  depth:{connect:url=>{if(url)depthInput.url=url;depthInput.connect();},disconnect:()=>depthInput.disconnect(),
-    status:()=>({state:depthInput.client.state,note:depthInput.client.note,fresh:depthInput.client.fresh(),reason:depthInput.reason,source:depthInput.client.frame?.source,
-      sequence:depthInput.client.frame?.sequence,width:depthInput.client.frame?.width,height:depthInput.client.frame?.height,
-      intrinsics:depthInput.client.frame?Object.fromEntries(['fx','fy','cx','cy'].map(k=>[k,depthInput.client.frame[k]])):null,
-      key:depthInput.client.frame?depthKey(depthInput.client.frame):null}),
-    settings:value=>{if(value)depthInput.set(value,'Depth settings');return clone(depthInput.settings());},
-    calibrate:()=>depthInput.begin(WIDTH,HEIGHT,state.mapping?.projectors?.count??1),cancel:()=>{depthInput.calibrating=null;},
-    captureRoom:()=>{if(!depthInput.client.fresh())throw Error('Depth stream stale');depthInput.graphics().capture(depthInput.client.frame);}},
+  depth:{connect:url=>{const d=selectedDepth(true);if(url)d.url=url;d.connect();},
+    disconnect:()=>{resetDepthSession();depthSource.disconnect();},
+    status:()=>({state:depthSource.state,note:depthSource.note,fresh:depthSource.fresh(),reason:selectedDepth()?.reason||'',source:depthSource.frame?.source,
+      sequence:depthSource.frame?.sequence,width:depthSource.frame?.width,height:depthSource.frame?.height,
+      intrinsics:depthSource.frame?Object.fromEntries(['fx','fy','cx','cy'].map(k=>[k,depthSource.frame[k]])):null,
+      key:depthSource.frame?depthKey(depthSource.frame):null}),
+    settings:value=>{const d=selectedDepth(!!value);if(value)d.set(value,'Depth settings');return clone(d?.settings()||DEPTH_DEFAULTS);},
+    calibrate:()=>selectedDepth(true).begin(WIDTH,HEIGHT,state.mapping?.projectors?.count??1),cancel:()=>{for(const d of depthInputs.values())d.calibrating=null;},
+    captureRoom:()=>{const d=selectedDepth(true);if(!d.client.fresh())throw Error('Depth stream stale');d.graphics().capture(d.client.frame);}},
   randomGraph,
   director:{recipes:()=>clone(SCENE_RECIPES),palettes:()=>[...SCENE_PALETTES],build:brief=>directScene(state,brief)},
   tour:{start:()=>tour.start(),guide:id=>openGuide(id),guides:()=>Object.fromEntries(Object.entries(SPLASH_GUIDES).map(([k,g])=>[k,g.steps.map(s=>s.t)])),stop:()=>tour.stop(),go:i=>tour.go(i),next:()=>tour.next(),invite:()=>tour.invite(),steps:tour.steps.map(s=>s.t),status:()=>({index:tour.index,live:tour.live,ids:tour.ids})},
