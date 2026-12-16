@@ -69,6 +69,23 @@ class FramesTest(unittest.TestCase):
         np.testing.assert_array_equal(frame.depth, [[3, 2, 0], [0, 5, 4]])
         self.assertEqual(frame.intrinsics, (2, 2, 1.75, 0))
 
+    def test_large_depth_is_decimated_with_intrinsics(self):
+        depth = np.arange(480 * 640, dtype=np.float32).reshape(480, 640) + 1
+        sdk = SimpleNamespace(
+            get_depth_frame=lambda: depth,
+            get_rgb_frame=lambda: np.zeros((480, 640, 3), dtype=np.uint8),
+            get_confidence_frame=lambda: np.full((480, 640), 2, dtype=np.uint8),
+            get_intrinsic_mat=lambda: SimpleNamespace(fx=500, fy=400, tx=320, ty=240),
+            get_device_type=lambda: 1)
+        frame = bridge.record3d_frame(sdk, 0)
+        self.assertEqual(frame.depth.shape, (240, 320))
+        self.assertEqual(frame.intrinsics, (250, 200, 160, 120))
+        self.assertEqual(frame.depth[3, 5], depth[6, 10])
+        bridge.encode(frame, now=0)
+        sdk.get_depth_frame = lambda: np.empty((0, 0), dtype=np.float32)
+        with self.assertRaises(bridge.EmptyFrame):
+            bridge.record3d_frame(sdk, 0)
+
     def test_origins(self):
         for origin in (None, "http://localhost:3000", "https://127.0.0.1:8080",
                        "http://[::1]:7862", "https://vladimirpetkovic.github.io",

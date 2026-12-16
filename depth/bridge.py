@@ -21,6 +21,7 @@ MAX_PIXELS = 262144
 MAX_CLIENTS = 4
 MAX_FRAME_AGE = 1.0
 MAX_CONTROL_BYTES = 1024
+MAX_SOURCE_DIMENSION = 8192
 
 
 @dataclass(frozen=True)
@@ -36,14 +37,29 @@ class Frame:
 def validate_dimensions(width, height):
     if not (2 <= width <= MAX_DIMENSION and 2 <= height <= MAX_DIMENSION
             and width * height <= MAX_PIXELS):
-        raise ValueError("depth dimensions out of bounds")
+        raise ValueError(f"depth dimensions {width}x{height} out of bounds")
+
+
+class EmptyFrame(ValueError):
+    pass
+
+
+def decimation(width, height):
+    """Smallest integer stride that fits a valid source frame in the stream bounds."""
+    if not (2 <= width <= MAX_SOURCE_DIMENSION and 2 <= height <= MAX_SOURCE_DIMENSION):
+        raise ValueError(f"depth dimensions {width}x{height} out of bounds")
+    step = 1
+    while True:
+        w, h = -(-width // step), -(-height // step)
+        if w <= MAX_DIMENSION and h <= MAX_DIMENSION and w * h <= MAX_PIXELS:
+            return step
+        step += 1
 
 
 def scale_intrinsics(coeffs, rgb_shape, depth_shape):
     """Record3D publishes RGB intrinsics; scale pixel coordinates to depth."""
     rh, rw = rgb_shape[:2]
     dh, dw = depth_shape
-    validate_dimensions(dw, dh)
     if not (0 < rw <= 8192 and 0 < rh <= 8192):
         raise ValueError("RGB dimensions out of bounds")
     values = (coeffs.fx * dw / rw, coeffs.fy * dh / rh,
@@ -58,11 +74,15 @@ def record3d_frame(session, arrived):
     depth = np.array(session.get_depth_frame(), dtype=np.float32, copy=True)
     if depth.ndim != 2:
         raise ValueError("invalid depth frame")
+    if depth.size == 0:
+        raise EmptyFrame("waiting for Record3D depth data")
     h, w = depth.shape
-    validate_dimensions(w, h)
+    step = decimation(w, h)
     rgb = session.get_rgb_frame()  # SDK exposes RGB dimensions only via this copy.
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError("invalid RGB frame")
+    if rgb.size == 0:
+        raise EmptyFrame("waiting for Record3D RGB intrinsics")
     intrinsics = scale_intrinsics(session.get_intrinsic_mat(), rgb.shape, depth.shape)
     confidence = np.array(session.get_confidence_frame(), copy=True)
     valid = np.isfinite(depth) & (depth > 0)
@@ -79,6 +99,10 @@ def record3d_frame(session, arrived):
     if not (0.01 <= fx <= 100000 and 0.01 <= fy <= 100000 and
             -w <= cx <= 2 * w and -h <= cy <= 2 * h):
         raise ValueError("camera intrinsics out of bounds")
+    if step > 1:
+        # Nearest-sample decimation preserves metric depth; sample i is source pixel i*step.
+        depth = np.ascontiguousarray(depth[::step, ::step])
+        intrinsics = (fx / step, fy / step, cx / step, cy / step)
     return Frame("record3d", depth, intrinsics, arrived)
 
 
@@ -185,6 +209,10 @@ class Record3D:
                             with lock:
                                 if not stopped.is_set() and not self.stop_event.is_set():
                                     self.latest.publish(frame)
+                        except EmptyFrame as exc:
+                            with lock:
+                                if not stopped.is_set() and not self.stop_event.is_set():
+                                    self.latest.set_status(f"Connected; {exc}")
                         except Exception as exc:
                             with lock:
                                 if not stopped.is_set() and not self.stop_event.is_set():
