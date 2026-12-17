@@ -1188,7 +1188,8 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
     if(n.auto)for(const k of n.auto){const s=TYPES[n.type].props[k];if(s){p[k]=autoDrift(s,p[k],n.id+k,autoClock);autoValues.set(n.id+':'+k,p[k]);}}
     for(const [k,s] of Object.entries(TYPES[n.type].props))if(s.kind==='number'&&!s.noPort&&byInput.has(n.id+':'+k))p[k]=modulate(s,p[k],input(n,k));
     if(n.type==='palette'){const live=input(n,'colors');if(Array.isArray(live)&&live.length>1)p.stops=live.map(c=>({c,a:1,auto:false}));}
-    return n.type==='palette'?paletteAuto(p,n.id,autoClock):p;
+    const evaluated=n.type==='palette'?paletteAuto(p,n.id,autoClock):p;
+    frameProperties.set(n.id,evaluated);return evaluated;
   };
   // A shape becomes an image by rendering its emitter with the accumulated overrides.
   const asImage=(v,consumer)=>{
@@ -1767,6 +1768,7 @@ function dissolveDraw(dt){
 // Layers the engine cannot frame itself (2D, and pan/zoom of classic 3D) are moved and scaled as a picture.
 const layerView=new Map(),layerZoom=new Map(),layerBlend=new Map();
 const sharedViewLayers=new Set(),sharedRenderers=new Set();
+const frameProperties=new Map();
 const hasSpatialView=g=>layerView.get(g.id)==='sim';
 function drawLayer(out,g,image){
   const v=g.view,zm=v?v.zm/(layerZoom.get(g.id)||1):1;if(!v||sharedViewLayers.has(g.id)||hasSpatialView(g)||(zm===1&&!v.px&&!v.py)){out.drawImage(image,0,0);return;}
@@ -1790,10 +1792,10 @@ function drawSceneGround(camera,ground){
   setScene(canvas,{camera:signature,distance:e.w.__agScene.distance,depth,opaque:null,roots:[{id:'__ground',camera:signature,kind:'geometry',depth,opaque:null,occlusion:''}]});
   return canvas;
 }
-function draw(time,dt=1/30){
+function draw(time,dt=1/30,sampleAudio=true){
   if(pageHidden&&!exporting)return;
   if(!paused)autoClock+=dt*knobAutoSpeed;
-  readAudio(time);
+  if(sampleAudio)readAudio(time);
   if(!paused){
     const homes=[];
     try{
@@ -1833,6 +1835,7 @@ function drawFrame(time,dt){
   const sceneCamera=cameraPose(camera,sceneMotion.phase);
   sharedViewLayers.clear();
   sharedRenderers.clear();
+  frameProperties.clear();
   const pictures=[],nextColliders=new Map();
   const ground={...SCENE_GROUND,...state.settings?.ground};
   const collisionNeeded=state.layers.some(g=>(g.visible&&g.opacity>0||mapped&&mapLayers.has(g.id)||previewLayer===g)&&
@@ -3528,6 +3531,7 @@ async function pathTraceStill(){
   if(recorder||recordStarting||exporting)throw Error('Stop recording or exporting before path tracing');
   if(!navigator.gpu)throw Error('Path tracing requires WebGPU in a supported browser');
   const wasPaused=paused,wasPlaying=!!audio.source;
+  const stillAudio={...projectSignal(),freq:A.freq.slice(),wave:A.wave.slice(),bands:{...A.bands}};
   if(wasPlaying)stopAudio(true);
   setPaused(true);
   const dialog=el('dialog','ag-dialog pathtrace-dialog');dialog.id='pathTraceDialog';
@@ -3538,7 +3542,7 @@ async function pathTraceStill(){
   const actions=el('div','insp-actions'),reset=el('button','btn','Reset view'),save=el('button','btn','Save PNG'),close=el('button','btn','Close');
   save.id='pathTraceSave';
   reset.type=save.type=close.type='button';reset.disabled=save.disabled=true;
-  const controller=new AbortController();let session=null;
+  const controller=new AbortController();let session=null,post=null,syncLens=()=>{},pickButton=null;
   const onStatus=(text,error=false)=>{
     if(controller.signal.aborted)return;
     status.textContent=text;status.classList.toggle('error',error);
@@ -3547,7 +3551,7 @@ async function pathTraceStill(){
   dialog.addEventListener('keydown',e=>e.stopPropagation());
   close.onclick=()=>dialog.close();
   dialog.onclose=()=>{
-    controller.abort();session?.dispose();dialog.remove();setPaused(wasPaused);
+    controller.abort();session?.dispose();post?.dispose();dialog.remove();setPaused(wasPaused);
     if(wasPlaying)play().catch(error=>message('Audio: '+error.message,true));
   };
   save.onclick=async()=>{
@@ -3562,33 +3566,65 @@ async function pathTraceStill(){
   reset.onclick=()=>session.resetView();
   actions.append(reset,save,close);dialog.append(title,image,controls,status,actions);document.body.append(dialog);dialog.showModal();
   try{
-    draw(elapsed,0);
-    const traceRenderers=[...sharedRenderers].filter(id=>engines.get(id)?.mode==='simcloner'&&
-      state.layers.some(g=>g.visible&&g.opacity>0&&g.nodes.some(n=>n.id===id)));
-    if(!traceRenderers.length)throw Error('Add a 3D Object in Normal rendering or a solid Cloner before path tracing');
-    const snapshots=await Promise.all(traceRenderers.map(id=>engines.get(id).w.__agScene.captureNative()));
+    draw(elapsed,0,false);
+    const candidates=new Set([...sharedRenderers].filter(id=>{
+      const e=engines.get(id);return e?.mode==='simcloner'||e?.mode==='simparticles'&&e.w?.__agParticles3d;
+    }));
+    const {stillPostPlan,createStillPost}=await import('./still-post.js');
+    const plan=stillPostPlan(state.layers,candidates,frameProperties),traceRenderers=[...plan.sources];
+    if(!traceRenderers.length)throw Error('Add a Normal 3D Object, a solid Cloner, or 3D particles before path tracing');
+    const snapshots=await Promise.all(traceRenderers.map(id=>{
+      const e=engines.get(id);return e.mode==='simparticles'?e.w.agSim.captureParticles():e.w.__agScene.captureNative();
+    }));
     controller.signal.throwIfAborted();
+    const histories=new Map(),liveFx=fxEngine()?.w;
+    for(const step of plan.steps){
+      const source=liveFx?._layerTrails?.[fxSlots.get(step.id)]?.cv;
+      if(source){
+        const history=el('canvas');history.width=source.width;history.height=source.height;
+        history.getContext('2d').drawImage(source,0,0);histories.set(step.id,history);
+      }
+    }
+    post=await createStillPost(plan.steps,{signal:controller.signal,time:elapsed,audio:stillAudio,histories});
     const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
       lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
     const {openPathTraceStill}=await import('./pathtrace.js');
     controller.signal.throwIfAborted();
-    session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,
+    session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
+      onOptics:values=>syncLens(values),
+      onPickFocus:on=>{if(pickButton){pickButton.classList.toggle('on',on);pickButton.setAttribute('aria-pressed',String(on));}},
       onInvalidate:()=>{if(!controller.signal.aborted){save.disabled=true;delete dialog.dataset.ready;}},
       onReady:()=>{if(!controller.signal.aborted){save.disabled=false;dialog.dataset.ready='true';}}});
     if(controller.signal.aborted){session.dispose();return;}
     reset.disabled=false;
     session.canvas.setAttribute('aria-label','Still preview: drag to orbit, Shift-drag to pan, scroll to zoom, arrow keys to pan');image.append(session.canvas);
     controls.append(ui.field('Samples',ui.chips({options:[[16,'16'],[64,'64'],[256,'256']],value:64,onChange:v=>session.samples(+v)})));
-    const lens=el('div');let dof=settings.performance?.dof===false?0:settings.camera.dof,focus=settings.camera.focus;
-    for(const [label,value,set] of [['Depth of field',dof,v=>{dof=v;}],['Focus',focus,v=>{focus=v;}]]){
-      const input=el('input');Object.assign(input,{type:'range',min:0,max:100,step:1,value});
-      input.setAttribute('aria-label',label);
-      input.oninput=()=>{set(+input.value);save.disabled=true;session.lens(dof,focus);};
-      lens.append(ui.field(label,input));
+    const lens=el('div'),lensInputs=new Map();
+    for(const [key,label,min,max,step] of [['dof','Depth of field',0,1000,1],['focus','Focus distance',.001,10000,.001]]){
+      const row=el('div','pathtrace-lens-control'),range=el('input'),number=el('input');
+      Object.assign(range,{type:'range',min,max,step});Object.assign(number,{type:'number',min,max,step,required:true});
+      range.setAttribute('aria-label',label);number.setAttribute('aria-label',label+' value');
+      lensInputs.set(key,{range,number});
+      const update=input=>{
+        if(!input.reportValidity()){syncLens(session.optics());return;}
+        const values=session.optics();values[key]=+input.value;session.lens(values.dof,values.focus);
+      };
+      range.oninput=()=>update(range);number.onchange=()=>update(number);
+      row.append(range,number);lens.append(ui.field(label,row));
     }
+    syncLens=values=>{
+      for(const [key,{range,number}] of lensInputs){
+        if(key==='focus')range.max=String(Math.min(10000,values.maxFocus));
+        range.value=number.value=String(key==='focus'?Math.round(values[key]*1000)/1000:values[key]);
+      }
+    };
+    syncLens(session.optics());
+    pickButton=el('button','btn','Pick focus');pickButton.type='button';pickButton.setAttribute('aria-pressed','false');
+    pickButton.onclick=()=>session.pickFocus(pickButton.getAttribute('aria-pressed')!=='true');
+    lens.append(pickButton);
     controls.append(lens);
-  }catch(error){if(!controller.signal.aborted)onStatus(error.message,true);}
+  }catch(error){post?.dispose();if(!controller.signal.aborted)onStatus(error.message,true);}
 }
 function renderSceneCamera(root){
   const camera=state.settings.camera;
@@ -3745,7 +3781,7 @@ function renderSceneSettings(root){
   field(output,'Live resolution',settings.resolution??preferredResolution,sizes,setSceneResolution);
   output.append(el('p','insp-note','Sets the size of the preview, snapshots, recordings and detached output.'));
   const trace=el('button','btn scene-render-still','Render still');trace.type='button';
-  trace.title='Experimental mesh-only still with lens depth of field. Uses the scene camera and first mesh light; excludes 2D layers, particles, masks/blends, post FX, haze and motion blur.';
+  trace.title='Path-traced Normal objects, solid Cloners and 3D particle heads, with connected scene post effects.';
   trace.onclick=()=>pathTraceStill().catch(error=>message(error.message,true));
   const videoField=(label,key,choices)=>field(output,label,video[key],choices,v=>{
     const next={...video,[key]:v};

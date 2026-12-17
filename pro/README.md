@@ -6,16 +6,31 @@ and is the engine. There is no build step and nothing to install; it uses no CDN
 uploads or remote services.
 
 **Scene settings → Output → Render still** opens an experimental, local
-WebGPU path-traced snapshot of Normal 3D Objects, solid Cloners and the shared
-ground. It uses the scene camera, imported PBR textures, HDR/EXR environment and
-the first mesh's key light. Set 16, 64 or 256 samples, adjust lens depth of field
-and focus, then **Save PNG**. Drag the still viewport to orbit, Shift/right-drag
+WebGPU path-traced snapshot of Normal 3D Objects, solid Cloners, live 3D particle
+heads and the shared ground. It uses the scene camera, imported PBR textures,
+HDR/EXR environment and the first mesh's key light. Set 16, 64 or 256 samples,
+adjust lens depth of field up to **1000**, then **Save PNG**. **Focus distance**
+is in scene units; use **Pick focus** and click a surface to set it precisely.
+Drag the still viewport to orbit, Shift/right-drag
 to pan, and scroll or pinch to zoom; **Reset view** restores the starting camera.
 Camera edits restart sampling and stay local to the still. Closing restores
-playback without changing the scene. The snapshot excludes 2D layers, particles,
-graph image effects, compositing masks/blends, haze and motion blur; normal
-playback and video export are unchanged.
-Scenes are limited to 500,000 instanced triangles. The pinned MIT-licensed
+playback without changing the scene.
+
+Connected scene-wide Bloom, Blur, Lens, Kaleido, Fracture, Trails, colour adjustment,
+LUTs and Shader nodes are applied after tracing and included in the PNG.
+Put the effects after the scene's Merge;
+different effect stacks on separate object branches or 3D layers are reported
+instead of being applied to the wrong objects. Trails reuse frozen live history
+without accumulating again for each traced sample. Disconnected and bypassed
+effects are excluded.
+
+Particles use their current GPU positions, size, palette and emissive brightness,
+without advancing the simulation. The still uses small emissive octahedra for
+particle heads, not their raster trails or fluid volumes. The snapshot also
+excludes 2D layers, compositing masks/blends, haze and native motion blur; normal
+playback and video export are unchanged. Scenes are limited to 500,000 triangles;
+each particle head uses eight. Reduce simulation quality or emission if needed.
+The pinned MIT-licensed
 `three-gpu-pathtracer` WebGPU backend is experimental; its dependencies and licenses
 are bundled in `vendor/pathtracer.*`, with the reproducible vendor build in
 `tools/pathtracer/` (`npm ci && npm run build` in that directory).

@@ -1,5 +1,6 @@
 export {
   Scene, Mesh, BufferGeometry, BufferAttribute, MeshPhysicalMaterial, MeshPhysicalNodeMaterial,
+  Box3, Vector2, Vector3, Raycaster, OctahedronGeometry,
   PlaneGeometry, CircleGeometry, Color,
   Texture, DataTexture, FloatType, HalfFloatType, RGBAFormat, EquirectangularReflectionMapping,
   SRGBColorSpace, LinearSRGBColorSpace, DoubleSide, FrontSide,

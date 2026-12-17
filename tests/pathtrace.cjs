@@ -19,7 +19,8 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],requests=[];
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
     page.on('console',m=>{if(m.type()==='error')console.error(m.text().slice(0,1200));});
-    await page.goto(`http://127.0.0.1:${server.address().port}/pro/?demo`);
+    const pageUrl=process.env.AUDIOGRAPH_TRACE_URL||`http://127.0.0.1:${server.address().port}/pro/?demo`;
+    await page.goto(pageUrl);
     await page.waitForFunction(()=>window.pro);await page.evaluate(p=>{pro.dissolve(false);pro.importProject(p);},scene);
     await page.waitForFunction(()=>pro.engine('mesh')?.w?.agSim.status()==='ready',null,{timeout:45000});
     await page.waitForTimeout(500);await page.evaluate(()=>pro.pause(true));
@@ -96,15 +97,86 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     await dialog.getByLabel('Depth of field',{exact:true}).evaluate(el=>{
       el.value=100;el.dispatchEvent(new Event('input',{bubbles:true}));
     });
-    await dialog.getByLabel('Focus',{exact:true}).evaluate(el=>{
+    await dialog.getByLabel('Focus distance',{exact:true}).evaluate(el=>{
       el.value=20;el.dispatchEvent(new Event('input',{bubbles:true}));
     });
     await ready();await settled();const blurred=await png();assert.ok(!first.equals(blurred),'Lens controls reset and change the traced image');
     assert.ok(await edgeEnergy()<sharpEdge*.8,'At equal samples, lens defocus softens silhouette edges rather than only changing noise');
+    assert.equal(await dialog.getByLabel('Depth of field',{exact:true}).getAttribute('max'),'1000');
+    const mildView=await thumb();
+    await dialog.getByLabel('Depth of field',{exact:true}).fill('600');
+    await ready();await settled();
+    assert.ok(difference(mildView,await thumb())>3,'Expanded aperture changes the optical render beyond the old maximum');
+    await dialog.getByRole('button',{name:'Pick focus',exact:true}).click();
+    assert.equal(await dialog.getByRole('button',{name:'Pick focus',exact:true}).getAttribute('aria-pressed'),'true');
+    await canvas.click({position:{x:box.width/2,y:box.height/2}});
+    await ready();await settled();
+    const picked=+await dialog.getByLabel('Focus distance value',{exact:true}).inputValue();
+    assert.ok(picked>.05&&picked<5,'Picking the visible mesh sets its actual camera-space focus distance');
+    assert.equal(await dialog.getByRole('button',{name:'Pick focus',exact:true}).getAttribute('aria-pressed'),'false');
+    assert.ok(!(await png()).equals(blurred),'Picking focus changes the optical render');
     if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT});
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),before,'Preview lens edits do not change the saved scene');
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(await page.evaluate(()=>pro.stats().paused),true,'Closing preserves prior paused state');
+    const graded=structuredClone(scene);
+    graded.layers[0].nodes.push({id:'grade',type:'grade',x:200,y:0,props:{invert:100,brightness:0,contrast:0,saturation:0}});
+    graded.layers[0].edges=[{from:'mesh',out:'shape',to:'grade',input:'image'},{from:'grade',out:'image',to:'out',input:'image'}];
+    await page.evaluate(p=>pro.importProject(p),graded);
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    await dialog.locator('button[data-value="16"]').click();await settled();
+    const corner=await dialog.locator('canvas').evaluate(c=>[...c.getContext('2d').getImageData(0,0,1,1).data]);
+    assert.ok(corner.slice(0,3).every(v=>v>245),'Connected grade affects the traced image, including its background');
+    const gradedPng=await png();
+    const savedCorner=await page.evaluate(async base64=>{
+      const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'})),
+        c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;
+      const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();return [...ctx.getImageData(0,0,1,1).data];
+    },gradedPng.toString('base64'));
+    assert.deepEqual(savedCorner,corner,'PNG export includes the same connected post effect');
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    const postPlans=await page.evaluate(async p=>{
+      const {stillPostPlan}=await import('./still-post.js');
+      const plan=s=>stillPostPlan(pro.validate(s).layers,new Set(['mesh','mesh2']));
+      const connected=plan(p).steps.length;
+      p.layers[0].nodes.find(n=>n.id==='grade').bypass=true;const bypassed=plan(p).steps.length;
+      p.layers[0].nodes.find(n=>n.id==='grade').bypass=false;
+      p.layers[0].edges=[{from:'mesh',out:'shape',to:'out',input:'image'}];const disconnected=plan(p).steps.length;
+      const graph=p.layers[0];
+      graph.nodes.push({id:'mesh2',type:'waveform3d',x:0,y:200,props:{mode:'cube',render:'normal'}},
+        {id:'merge',type:'merge',x:200,y:200,props:{}});
+      graph.edges=[{from:'mesh',out:'shape',to:'merge',input:'a'},{from:'mesh2',out:'shape',to:'merge',input:'b'},
+        {from:'merge',out:'image',to:'grade',input:'image'},{from:'grade',out:'image',to:'out',input:'image'}];
+      const merged=plan(p);
+      graph.edges=[{from:'mesh',out:'shape',to:'grade',input:'image'},{from:'grade',out:'image',to:'merge',input:'a'},
+        {from:'mesh2',out:'shape',to:'merge',input:'b'},{from:'merge',out:'image',to:'out',input:'image'}];
+      let branchError;try{plan(p);}catch(error){branchError=error.message;}
+      return {connected,bypassed,disconnected,mergedSources:merged.sources.size,mergedSteps:merged.steps.length,branchError};
+    },graded);
+    const {branchError,...plans}=postPlans;
+    assert.deepEqual(plans,
+      {connected:1,bypassed:0,disconnected:0,mergedSources:2,mergedSteps:1},
+      'Only connected effects after the complete scene merge are included');
+    assert.match(branchError,/after merging the 3D scene/,'Branch-only effects report their unsupported scope');
+    const frozenHistory=await page.evaluate(async()=>{
+      const {createStillPost}=await import('./still-post.js'),controller=new AbortController(),
+        history=document.createElement('canvas'),canvas=document.createElement('canvas');
+      history.width=canvas.width=32;history.height=canvas.height=32;
+      history.getContext('2d').fillStyle='#f00';history.getContext('2d').fillRect(0,0,32,32);
+      const post=await createStillPost([{id:'trail',type:'trails',props:{trails:90,feedback:0,smooth:0}}],
+        {signal:controller.signal,time:0,audio:{},histories:new Map([['trail',history]])});
+      try{
+        const values=[];
+        for(let i=0;i<2;i++){
+          const ctx=canvas.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,32,32);
+          post.paint(canvas);values.push([...ctx.getImageData(0,0,1,1).data]);
+        }
+        return values;
+      }finally{controller.abort();}
+    });
+    assert.ok(frozenHistory[0][0]>100,'Connected trails retain the frozen live effect history');
+    assert.deepEqual(frozenHistory[0],frozenHistory[1],'Progressive samples do not repeatedly accumulate or fade post-effect history');
+    await page.evaluate(p=>pro.importProject(p),scene);
     await page.evaluate(()=>{pro.setProperty('mesh','mode','model');pro.select('mesh');});
     await page.locator('#emitterMedia').setInputFiles(fixture.glb({singleSided:true}));
     await page.waitForFunction(()=>pro.engine('mesh')?.mediaName==='textured.glb',null,{timeout:20000});
@@ -173,9 +245,48 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.ok(glow.n>1000&&glow.mean[2]>150&&glow.mean[0]<glow.mean[2]*.55,'Self-illumination must retain both emission brightness and palette colour');
     if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT.replace('.png','-emission.png')});
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    const cloud={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:12,zoom:70},ground:{enabled:false}},layers:[
+      {id:'P',name:'Particle still',visible:true,opacity:1,blend:'source-over',nodes:[
+        {id:'source',type:'waveform3d',x:0,y:0,props:{mode:'cube',render:'normal'}},
+        {id:'drive',type:'value',x:0,y:200,props:{value:1}},
+        {id:'particles',type:'gpuParticles',x:200,y:0,props:{mode:'simparticles',space:'3d',sim:{q:'low'},opts:{pSpAmount:10,pSpSize:20,pSpSpeed:0,pSpTurb:0,pSpTrail:0}}},
+        {id:'particlePalette',type:'palette',x:300,y:0,props:{mode:'toneramp',stops:[{c:'#1046b5'},{c:'#1084b5'}]}},
+        {id:'bloom',type:'bloom',x:400,y:0,props:{bloom:60}},
+        {id:'outP',type:'output',x:600,y:0,props:{}}],edges:[
+          {from:'source',out:'object',to:'particles',input:'emit'},{from:'drive',out:'value',to:'particles',input:'drive'},
+          {from:'particles',out:'shape',to:'particlePalette',input:'shape'},
+          {from:'particlePalette',out:'shape',to:'bloom',input:'image'},{from:'bloom',out:'image',to:'outP',input:'image'}]}]};
+    await page.evaluate(p=>{pro.importProject(p);pro.pause(false);},cloud);
+    await page.waitForFunction(()=>Object.values(pro.engine('particles')?.w?.agSim.stats().layers||{}).some(s=>s.emitted>500),null,{timeout:45000});
+    await page.waitForTimeout(500);
+    await page.evaluate(()=>pro.pause(true));
+    const particleState=()=>page.evaluate(async()=>{
+      const p=await pro.engine('particles').w.agSim.captureParticles();
+      return {count:p.radii.length,positions:[...p.positions.slice(0,30)]};
+    });
+    const frozenParticles=await particleState(),particleProject=await page.evaluate(()=>pro.getProject());
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    await dialog.locator('button[data-value="16"]').click();await settled();
+    assert.match(await status.textContent(),new RegExp(`\\| ${(frozenParticles.count*8).toLocaleString()} triangles \\| ${frozenParticles.count.toLocaleString()} particles$`),
+      'Every live particle head is traced once; the hidden emitter mesh is not rendered');
+    const cloudPixels=await canvas.evaluate(c=>{
+      const p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let bright=0,blue=0;
+      for(let i=0;i<p.length;i+=4){
+        if(Math.max(p[i],p[i+1],p[i+2])>30)bright++;
+        if(p[i+2]>p[i]*1.3&&p[i+2]>40)blue++;
+      }
+      return {bright,blue};
+    });
+    console.log('Traced particle receipt',{count:frozenParticles.count,...cloudPixels});
+    if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT.replace('.png','-particles.png')});
+    assert.ok(cloudPixels.bright>500&&cloudPixels.blue>500,'3D particle geometry preserves its palette and connected bloom');
+    assert.ok((await png()).length>10000,'Particle stills export as PNG');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await particleState(),frozenParticles,'Rendering does not advance or rewrite the particle simulation');
+    assert.deepEqual(await page.evaluate(()=>pro.getProject()),particleProject,'Particle rendering leaves the saved project unchanged');
     assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);assert.deepEqual(errors,[]);
-    const external=requests.slice(requestStart).filter(url=>!url.startsWith(`http://127.0.0.1:${server.address().port}/`)&&!url.startsWith('blob:')&&!url.startsWith('data:'));
+    const external=requests.slice(requestStart).filter(url=>!url.startsWith(new URL(pageUrl).origin+'/')&&!url.startsWith('blob:')&&!url.startsWith('data:'));
     assert.deepEqual(external,[],'Tracing makes no external network requests');
-    console.log('PASS: offline path tracing, palette emission, orbit/pan/zoom/reset, real PNG, optical DoF, imported PBR, cancellation, raster restoration');
+    console.log('PASS: connected post FX and frozen history, 3D particles, stronger DoF, picked focus, orbit/pan/zoom/reset, palette emission, PNG, imported PBR, cancellation, playback');
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

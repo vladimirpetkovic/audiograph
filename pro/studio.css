@@ -499,6 +499,9 @@ body:not(.ws-studio) .studio-only,body:not(.ws-studio) #selectionHint{display:no
 .pathtrace-image canvas{display:block;width:100%;height:auto;max-height:58vh;object-fit:contain}
 .pathtrace-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}
 .pathtrace-controls>.prop-row{min-width:190px}
+.pathtrace-lens-control{display:flex;align-items:center;gap:8px}
+.pathtrace-lens-control input[type=range]{width:140px;min-width:60px;flex:1}
+.pathtrace-lens-control input[type=number]{width:76px}
 .pathtrace-dialog .error{color:var(--hot)}
 .scene-inspector .scene-render-still{margin:16px 0 6px}
 .scene-inspector .chips.option-grid:has(>.mbtn:nth-child(5):last-child){grid-template-columns:repeat(6,minmax(0,1fr))}
