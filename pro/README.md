@@ -10,10 +10,13 @@ WebGPU path-traced snapshot of Normal 3D Objects, solid Cloners, live 3D particl
 heads and the shared ground. It uses the scene camera, imported PBR textures,
 HDR/EXR environment and the first mesh's key light. Set 16, 64 or 256 samples,
 adjust lens depth of field up to **1000**, then **Save PNG**. **Focus distance**
-is in scene units; use **Pick focus** and click a surface to set it precisely.
+is in scene units and bounded to the active objects; click a surface in the
+still preview to focus it directly. Empty clicks and camera drags do not pick focus.
 Drag the still viewport to orbit, Shift/right-drag
 to pan, and scroll or pinch to zoom; **Reset view** restores the starting camera.
-Camera edits restart sampling and stay local to the still. Closing restores
+Camera movement uses a real-time preview; releasing the drag restarts tracing.
+Scroll and pinch restart tracing when the gesture stops.
+Camera edits stay local to the still. Closing restores
 playback without changing the scene.
 
 Connected scene-wide Bloom, Blur, Lens, Kaleido, Fracture, Trails, colour adjustment,

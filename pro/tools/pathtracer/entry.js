@@ -6,9 +6,10 @@ export {
   SRGBColorSpace, LinearSRGBColorSpace, DoubleSide, FrontSide,
   RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping,
   NearestFilter, LinearFilter, WebGPURenderer, ACESFilmicToneMapping,
-  RectAreaLight
+  RectAreaLight, RectAreaLightNode
 } from 'three/webgpu';
 export {PhysicalCamera} from 'three-gpu-pathtracer/src/objects/PhysicalCamera.js';
 export {WebGPUPathTracer} from 'three-gpu-pathtracer/webgpu';
 export {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+export {RectAreaLightTexturesLib} from 'three/examples/jsm/lights/RectAreaLightTexturesLib.js';
 export {attribute} from 'three/tsl';

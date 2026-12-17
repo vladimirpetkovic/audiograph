@@ -16,9 +16,9 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
   try{
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       args:['--ignore-gpu-blocklist','--enable-gpu-rasterization']});
-    const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],requests=[];
+    const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],requests=[],consoleErrors=[];
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
-    page.on('console',m=>{if(m.type()==='error')console.error(m.text().slice(0,1200));});
+    page.on('console',m=>{if(m.type()==='error'){consoleErrors.push(m.text());console.error(m.text().slice(0,1200));}});
     const pageUrl=process.env.AUDIOGRAPH_TRACE_URL||`http://127.0.0.1:${server.address().port}/pro/?demo`;
     await page.goto(pageUrl);
     await page.waitForFunction(()=>window.pro);await page.evaluate(p=>{pro.dissolve(false);pro.importProject(p);},scene);
@@ -77,23 +77,41 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       return [...ctx.getImageData(0,0,c.width,c.height).data];
     }),difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     const originalView=await thumb(),box=await canvas.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
-    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+90,y+45,{steps:5});await page.mouse.up();
+    const focusRange=await dialog.getByLabel('Focus distance',{exact:true}).evaluate(el=>({min:+el.min,max:+el.max,value:+el.value}));
+    assert.ok(focusRange.min>.5&&focusRange.max<6,'Focus range follows active objects, not the large ground plane');
+    assert.equal(+await dialog.getByLabel('Focus distance value',{exact:true}).getAttribute('max'),focusRange.max);
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+90,y+45,{steps:5});
+    await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent==='Camera preview');
+    assert.ok(difference(originalView,await thumb())>3,'The camera updates visually while dragging without tracing');
+    assert.equal(await dialog.getByRole('button',{name:'Save PNG',exact:true}).isEnabled(),false,'Fast previews cannot be saved as traced stills');
+    await page.waitForTimeout(300);
+    assert.equal(await status.textContent(),'Camera preview','Tracing stays paused while the pointer is held');
+    await page.mouse.up();
     await settled();const orbited=await thumb();
     assert.ok(difference(originalView,orbited)>3,'Dragging orbits the traced camera and restarts a completed render');
     await page.keyboard.down('Shift');await page.mouse.move(x,y);await page.mouse.down();
     await page.mouse.move(x+75,y+30,{steps:5});await page.mouse.up();await page.keyboard.up('Shift');
     await settled();const panned=await thumb();
     assert.ok(difference(orbited,panned)>3,'Shift-drag pans the traced camera');
+    const pannedMax=+await dialog.getByLabel('Focus distance',{exact:true}).getAttribute('max');
     const invalidated=await canvas.evaluate(c=>{
       c.dispatchEvent(new WheelEvent('wheel',{deltaY:-400,bubbles:true,cancelable:true}));
       return {disabled:document.getElementById('pathTraceSave').disabled,ready:document.getElementById('pathTraceDialog').dataset.ready,
         status:document.getElementById('pathTraceStatus').textContent};
     });
-    assert.equal(invalidated.disabled,true);assert.equal(invalidated.ready,undefined);assert.equal(invalidated.status,'Rendering...');
+    assert.equal(invalidated.disabled,true);assert.equal(invalidated.ready,undefined);assert.equal(invalidated.status,'Moving camera...');
     await ready();await settled();
     assert.ok(difference(panned,await thumb())>3,'Scrolling zooms the traced camera');
+    assert.ok(+await dialog.getByLabel('Focus distance',{exact:true}).getAttribute('max')<pannedMax,
+      'Zooming updates the object-relative focus range');
+    await canvas.focus();await page.keyboard.down('ArrowRight');
+    await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent==='Camera preview');
+    await page.waitForTimeout(120);assert.equal(await status.textContent(),'Camera preview','Held arrow keys use real-time camera preview');
+    await page.keyboard.up('ArrowRight');await ready();await settled();
     await dialog.getByRole('button',{name:'Reset view',exact:true}).click();await settled();
     assert.ok(difference(originalView,await thumb())<2,'Reset view restores the original camera framing');
+    assert.ok(Math.abs(+await dialog.getByLabel('Focus distance value',{exact:true}).inputValue()-focusRange.value)<.002,
+      'Orbit and pan drags do not accidentally pick a focus surface');
     await dialog.getByLabel('Depth of field',{exact:true}).evaluate(el=>{
       el.value=100;el.dispatchEvent(new Event('input',{bubbles:true}));
     });
@@ -107,13 +125,13 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     await dialog.getByLabel('Depth of field',{exact:true}).fill('600');
     await ready();await settled();
     assert.ok(difference(mildView,await thumb())>3,'Expanded aperture changes the optical render beyond the old maximum');
-    await dialog.getByRole('button',{name:'Pick focus',exact:true}).click();
-    assert.equal(await dialog.getByRole('button',{name:'Pick focus',exact:true}).getAttribute('aria-pressed'),'true');
     await canvas.click({position:{x:box.width/2,y:box.height/2}});
     await ready();await settled();
     const picked=+await dialog.getByLabel('Focus distance value',{exact:true}).inputValue();
     assert.ok(picked>.05&&picked<5,'Picking the visible mesh sets its actual camera-space focus distance');
-    assert.equal(await dialog.getByRole('button',{name:'Pick focus',exact:true}).getAttribute('aria-pressed'),'false');
+    assert.ok(picked>=focusRange.min&&picked<=focusRange.max,'Direct click-to-focus stays within the object depth range');
+    await canvas.click({position:{x:5,y:5}});await ready();await settled();
+    assert.equal(+await dialog.getByLabel('Focus distance value',{exact:true}).inputValue(),picked,'Clicking empty space does not change focus');
     assert.ok(!(await png()).equals(blurred),'Picking focus changes the optical render');
     if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT});
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),before,'Preview lens edits do not change the saved scene');
@@ -285,7 +303,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.deepEqual(await particleState(),frozenParticles,'Rendering does not advance or rewrite the particle simulation');
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),particleProject,'Particle rendering leaves the saved project unchanged');
     const largeScene=await page.evaluate(async()=>{
-      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-large-scenes-v1'),count=62501,
+      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-interactive-v1'),count=62501,
         positions=new Float32Array(count*3),radii=new Float32Array(count).fill(.006),colors=new Float32Array(count*3).fill(1);
       for(let i=0;i<count;i++){
         positions[i*3]=(i%40-19.5)*.03;
@@ -310,8 +328,9 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.ok(largeScene.bright>10,'The large traced scene contains visible particle geometry');
     console.log('Large-scene receipt',largeScene);
     assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);assert.deepEqual(errors,[]);
+    assert.deepEqual(consoleErrors,[],'Both traced and real-time renderers compile without console errors');
     const external=requests.slice(requestStart).filter(url=>!url.startsWith(new URL(pageUrl).origin+'/')&&!url.startsWith('blob:')&&!url.startsWith('data:'));
     assert.deepEqual(external,[],'Tracing makes no external network requests');
-    console.log('PASS: connected post FX and frozen history, 3D particles, stronger DoF, picked focus, orbit/pan/zoom/reset, palette emission, PNG, imported PBR, cancellation, playback');
+    console.log('PASS: direct object-bounded focus, real-time drag/wheel/key preview, render on release, post FX, particles, DoF, PNG, PBR, cancellation, playback');
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

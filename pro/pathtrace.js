@@ -3,7 +3,7 @@ import {sceneProjection} from './camera.js';
 import {environmentPixels} from './environment.js';
 
 let library;
-const load=()=>library??=import('./vendor/pathtracer.js');
+const load=()=>library??=import('./vendor/pathtracer.js?v=trace-interactive-v1');
 const clamp=v=>Math.max(0,Math.min(1,v));
 
 export async function createTraceScene(snapshots,settings,width,height){
@@ -11,6 +11,7 @@ export async function createTraceScene(snapshots,settings,width,height){
   const own=r=>(resources.add(r),r);
   const dispose=()=>{for(const r of resources)r.dispose();resources.clear();};
   let triangles=0,objects=0,particles=0,particleUnit;
+  const subjects=[];
   try{
     scene.background=new T.Color(settings.background);
     for(const snapshot of snapshots){
@@ -31,7 +32,7 @@ export async function createTraceScene(snapshots,settings,width,height){
         const material=own(new T.MeshPhysicalNodeMaterial({color:0x000000,roughness:1,specularIntensity:0}));
         material.emissiveNode=T.attribute('color','vec3');
         const mesh=new T.Mesh(geometry,material);mesh.visibleToShadowRays=settings.lighting.shadows;
-        scene.add(mesh);objects+=count;particles+=count;continue;
+        scene.add(mesh);subjects.push(mesh);objects+=count;particles+=count;continue;
       }
       const {arr,uv,groups,instances,u,map,palette}=snapshot,cache=new Map(),materials=new Map();
       const material=source=>{
@@ -131,7 +132,7 @@ export async function createTraceScene(snapshots,settings,width,height){
           axes[0][0],axes[1][0],axes[2][0],origin[0],
           axes[0][1],axes[1][1],axes[2][1],origin[1],
           axes[0][2],axes[1][2],axes[2][2],origin[2],0,0,0,1);
-        mesh.visibleToShadowRays=settings.lighting.shadows;scene.add(mesh);objects++;
+        mesh.visibleToShadowRays=settings.lighting.shadows;scene.add(mesh);subjects.push(mesh);objects++;
       }
     }
     if(!objects)throw Error('No live 3D geometry to trace; use Normal objects, solid Cloners, or let 3D particles emit first');
@@ -182,12 +183,27 @@ export async function createTraceScene(snapshots,settings,width,height){
     };
     setLens(settings.performance?.dof===false?0:settings.camera.dof,pose.distance+(settings.camera.focus-50)/25);
     const target=pose.eye.map((v,j)=>v+pose.forward[j]*pose.distance);
-    const bounds=new T.Box3().setFromObject(scene),extent=bounds.getSize(new T.Vector3()).length();
-    return {scene,camera,target,extent,objects,particles,triangles,dispose,setLens};
+    const boxes=subjects.map(mesh=>new T.Box3().setFromObject(mesh));
+    const focusRange=()=>{
+      const forward=camera.getWorldDirection(new T.Vector3()),offset=-camera.position.dot(forward);
+      let near=Infinity,far=-Infinity;
+      for(const box of boxes){
+        let a=offset,b=offset;
+        for(const axis of ['x','y','z']){
+          a+=forward[axis]*(forward[axis]>=0?box.min[axis]:box.max[axis]);
+          b+=forward[axis]*(forward[axis]>=0?box.max[axis]:box.min[axis]);
+        }
+        near=Math.min(near,a);far=Math.max(far,b);
+      }
+      const padding=Math.max(.01,(far-near)*.03);
+      return {minFocus:Math.max(.001,Math.floor((near-padding)*1000)/1000),
+        maxFocus:Math.max(.002,Math.ceil((far+padding)*1000)/1000)};
+    };
+    return {scene,camera,target,subjects,focusRange,objects,particles,triangles,dispose,setLens};
   }catch(error){dispose();throw error;}
 }
 
-export async function openPathTraceStill({snapshots,settings,width,height,signal,onStatus,onReady,onInvalidate,onOptics,onPickFocus,postprocess}){
+export async function openPathTraceStill({snapshots,settings,width,height,signal,onStatus,onReady,onInvalidate,onOptics,postprocess}){
   if(!navigator.gpu)throw Error('Path tracing requires WebGPU in a supported browser');
   const T=await load();
   signal.throwIfAborted();
@@ -195,9 +211,12 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:false,antialias:false});
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
   let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
-    dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,picking=false,disposing=null;
+    dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,disposing=null,
+    interacting=false,dirty=false,fast=null,fastQueued=false,wheelMoving=false,wheelTimer=0,click=null;
+  const pointers=new Set(),keys=new Set();
   const dispose=()=>{
     closed=true;cancelAnimationFrame(raf);
+    clearTimeout(wheelTimer);
     if(initializing)return;
     if(disposing)return disposing;
     controls?.dispose();controls=null;
@@ -206,7 +225,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
       if(renderer.hasInitialized()&&!rendererDisposed){renderer.dispose();rendererDisposed=true;}
     };
     // Join in-flight GPU readbacks before destroying their buffers.
-    disposing=tracer?tracer.getSampleCountsAsync().then(finish,error=>{onStatus('Path tracing cleanup: '+error.message,true);finish();}):Promise.resolve(finish());
+    disposing=Promise.resolve(fast).then(()=>tracer?.getSampleCountsAsync()).then(finish,error=>{onStatus('Path tracing cleanup: '+error.message,true);finish();});
     return disposing;
   };
   signal.addEventListener('abort',dispose,{once:true});
@@ -220,7 +239,10 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     device.lost.then(info=>{if(!closed)fail(Error('GPU device lost: '+info.message));});
     onStatus('Building scene...');
     model=await createTraceScene(snapshots,settings,width,height);signal.throwIfAborted();
-    focus=model.camera.focusDistance;
+    const clampFocus=value=>{
+      const {minFocus,maxFocus}=model.focusRange();return Math.max(minFocus,Math.min(maxFocus,value));
+    };
+    focus=clampFocus(model.camera.focusDistance);model.setLens(dof,focus);
     focusPoint=model.camera.getWorldDirection(new T.Vector3()).multiplyScalar(focus).add(model.camera.position);
     canvas.tabIndex=0;
     canvas.addEventListener('pointerdown',()=>canvas.focus({preventScroll:true}));
@@ -228,11 +250,11 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     controls.minDistance=.01;controls.maxDistance=10000;controls.update();controls.saveState();controls.listenToKeyEvents(canvas);
     tracer=new T.WebGPUPathTracer(renderer);tracer.maxBounces=6;tracer.maxSamples=64;tracer.dynamicLowRes=false;
     tracer.frameBudget=131072;tracer.adaptiveFrameBudget=false;tracer.renderDelay=0;tracer.fadeDuration=0;tracer.minSamples=0;
-    tracer.addEventListener('progress',e=>{if(!closed&&e.stage!=='rendering')onStatus(e.stage==='compiling'?'Compiling shaders...':'Building scene...');});
+    tracer.addEventListener('progress',e=>{if(!closed&&!interacting&&e.stage!=='rendering')onStatus(e.stage==='compiling'?'Compiling shaders...':'Building scene...');});
     await tracer.setScene(model.scene,model.camera);signal.throwIfAborted();initializing=false;
     const tick=()=>{
       raf=0;
-      if(closed)return;
+      if(closed||interacting)return;
       try{
         tracer.renderSample();
         if(!tracer.compiling){
@@ -242,7 +264,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
         if(!tracer.compiling&&!reading&&performance.now()-lastRead>500){
           reading=true;lastRead=performance.now();const generation=revision;
           tracer.getSampleCountsAsync().then(counts=>{
-            if(closed||generation!==revision)return;
+            if(closed||interacting||generation!==revision)return;
             if(counts.min>=1&&!ready){ready=true;onReady();}
             onStatus(`${Math.floor(counts.avg)} / ${tracer.maxSamples} samples | ${model.triangles.toLocaleString()} triangles${model.particles?` | ${model.particles.toLocaleString()} particles`:''}`);
             if(counts.finished>=1){cancelAnimationFrame(raf);raf=0;}
@@ -252,28 +274,74 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
       raf=requestAnimationFrame(tick);
     };
     const resume=()=>{lastRead=0;if(!raf)raf=requestAnimationFrame(tick);};
-    const optics=()=>({dof,focus,maxFocus:Math.max(10,controls.getDistance()+model.extent*2,focus*1.1)});
-    const invalidate=()=>{
+    const optics=()=>({dof,focus,...model.focusRange()});
+    const markDirty=()=>{
       if(closed)return;
       model.camera.updateMatrixWorld(true);
-      if(focusPoint)focus=Math.max(.001,focusPoint.clone().sub(model.camera.position).dot(model.camera.getWorldDirection(new T.Vector3())));
+      if(focusPoint)focus=focusPoint.clone().sub(model.camera.position).dot(model.camera.getWorldDirection(new T.Vector3()));
+      focus=clampFocus(focus);
       revision++;ready=false;model.setLens(dof,focus);
-      tracer.updateCamera();onInvalidate?.();onOptics?.(optics());onStatus('Rendering...');resume();
+      onInvalidate?.();onOptics?.(optics());dirty=true;
     };
-    const pickFocus=enabled=>{picking=enabled;controls.enabled=!enabled;canvas.style.cursor=enabled?'crosshair':'';onPickFocus?.(enabled);};
+    const restart=()=>{
+      const generation=revision,changed=dirty;dirty=false;
+      const run=()=>{
+        if(closed||interacting||generation!==revision)return;
+        if(changed)tracer.updateCamera();
+        onStatus('Rendering...');resume();
+      };
+      if(fast)fast.then(run);else run();
+    };
+    const preview=()=>{
+      fastQueued=true;if(fast||closed)return;
+      fast=(async()=>{
+        if(!T.RectAreaLightTexturesLib.LTC_FLOAT_1)T.RectAreaLightNode.setLTC(T.RectAreaLightTexturesLib.init());
+        while(!closed&&interacting&&fastQueued){
+          fastQueued=false;
+          await renderer.renderAsync(model.scene,model.camera);
+          if(closed)return;
+          ctx.drawImage(gpuCanvas,0,0);if(postprocess)postprocess(canvas);
+          onStatus('Camera preview');
+        }
+      })().catch(fail).finally(()=>{fast=null;});
+    };
+    const begin=()=>{if(closed)return;interacting=true;cancelAnimationFrame(raf);raf=0;};
+    const end=()=>{if(!interacting||wheelMoving||keys.size||pointers.size)return;interacting=false;restart();};
+    const invalidate=()=>{markDirty();if(interacting){onStatus('Moving camera...');preview();}else restart();};
     const raycaster=new T.Raycaster();
-    canvas.addEventListener('pointerup',event=>{
-      if(!picking||event.button!==0||closed)return;
-      const box=canvas.getBoundingClientRect();
-      raycaster.setFromCamera(new T.Vector2((event.clientX-box.left)/box.width*2-1,1-(event.clientY-box.top)/box.height*2),model.camera);
-      const hit=raycaster.intersectObjects(model.scene.children,true)[0];
-      if(!hit){onStatus('No surface here. Pick an object.');return;}
-      focusPoint=hit.point;pickFocus(false);invalidate();
-    });
+    canvas.addEventListener('pointerdown',event=>{
+      click=!pointers.size&&event.button===0&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey?
+        {id:event.pointerId,x:event.clientX,y:event.clientY}:null;
+      pointers.add(event.pointerId);
+    },true);
+    canvas.addEventListener('pointermove',event=>{
+      if(click&&click.id===event.pointerId&&Math.hypot(event.clientX-click.x,event.clientY-click.y)>4)click=null;
+    },true);
+    const release=event=>{
+      if(click&&click.id===event.pointerId&&pointers.size===1&&event.type==='pointerup'&&!closed&&
+        Math.hypot(event.clientX-click.x,event.clientY-click.y)<=4){
+        const box=canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new T.Vector2((event.clientX-box.left)/box.width*2-1,1-(event.clientY-box.top)/box.height*2),model.camera);
+        const hit=raycaster.intersectObjects(model.subjects,true)[0];
+        if(hit){focusPoint=hit.point;markDirty();}
+      }
+      click=null;pointers.delete(event.pointerId);if(!pointers.size)end();
+    };
+    canvas.addEventListener('pointerup',release);
+    canvas.addEventListener('pointercancel',release);
+    canvas.addEventListener('wheel',()=>{
+      wheelMoving=true;clearTimeout(wheelTimer);
+      wheelTimer=setTimeout(()=>{wheelMoving=false;end();},120);
+    },{capture:true,passive:true});
+    canvas.addEventListener('keydown',event=>{if(event.key.startsWith('Arrow')){keys.add(event.key);begin();}},true);
+    canvas.addEventListener('keyup',event=>{keys.delete(event.key);end();});
+    canvas.addEventListener('blur',()=>{keys.clear();pointers.clear();click=null;end();});
+    controls.addEventListener('start',begin);
+    controls.addEventListener('end',end);
     controls.addEventListener('change',invalidate);
     raf=requestAnimationFrame(tick);
     return {canvas,dispose,
-      optics,pickFocus,
+      optics,
       lens:(aperture,plane)=>{dof=aperture;if(plane!==focus){focus=plane;focusPoint=null;}invalidate();},
       resetView:()=>controls.reset(),
       samples:value=>{revision++;tracer.maxSamples=value;resume();},

@@ -3545,7 +3545,7 @@ async function pathTraceStill(){
   const actions=el('div','insp-actions'),reset=el('button','btn','Reset view'),save=el('button','btn','Save PNG'),close=el('button','btn','Close');
   save.id='pathTraceSave';
   reset.type=save.type=close.type='button';reset.disabled=save.disabled=true;
-  const controller=new AbortController();let session=null,post=null,syncLens=()=>{},pickButton=null;
+  const controller=new AbortController();let session=null,post=null,syncLens=()=>{};
   const onStatus=(text,error=false)=>{
     if(controller.signal.aborted)return;
     status.textContent=text;status.classList.toggle('error',error);
@@ -3592,16 +3592,15 @@ async function pathTraceStill(){
     const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
       lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-large-scenes-v1');
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-interactive-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
-      onPickFocus:on=>{if(pickButton){pickButton.classList.toggle('on',on);pickButton.setAttribute('aria-pressed',String(on));}},
       onInvalidate:()=>{if(!controller.signal.aborted){save.disabled=true;delete dialog.dataset.ready;}},
       onReady:()=>{if(!controller.signal.aborted){save.disabled=false;dialog.dataset.ready='true';}}});
     if(controller.signal.aborted){session.dispose();return;}
     reset.disabled=false;
-    session.canvas.setAttribute('aria-label','Still preview: drag to orbit, Shift-drag to pan, scroll to zoom, arrow keys to pan');image.append(session.canvas);
+    session.canvas.setAttribute('aria-label','Still preview: click an object to focus, drag to orbit, Shift-drag to pan, scroll to zoom, arrow keys to pan');image.append(session.canvas);
     controls.append(ui.field('Samples',ui.chips({options:[[16,'16'],[64,'64'],[256,'256']],value:64,onChange:v=>session.samples(+v)})));
     const lens=el('div'),lensInputs=new Map();
     for(const [key,label,min,max,step] of [['dof','Depth of field',0,1000,1],['focus','Focus distance',.001,10000,.001]]){
@@ -3618,14 +3617,13 @@ async function pathTraceStill(){
     }
     syncLens=values=>{
       for(const [key,{range,number}] of lensInputs){
-        if(key==='focus')range.max=String(Math.min(10000,values.maxFocus));
+        if(key==='focus'){
+          range.min=number.min=String(values.minFocus);range.max=number.max=String(values.maxFocus);
+        }
         range.value=number.value=String(key==='focus'?Math.round(values[key]*1000)/1000:values[key]);
       }
     };
     syncLens(session.optics());
-    pickButton=el('button','btn','Pick focus');pickButton.type='button';pickButton.setAttribute('aria-pressed','false');
-    pickButton.onclick=()=>session.pickFocus(pickButton.getAttribute('aria-pressed')!=='true');
-    lens.append(pickButton);
     controls.append(lens);
   }catch(error){post?.dispose();if(!controller.signal.aborted)onStatus(error.message,true);}
 }
