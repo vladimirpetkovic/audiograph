@@ -230,8 +230,31 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await dragPreview();
     assert.equal(await angle(),-16,'Bypassed legacy cameras do not override the universal default');
     assert.equal((await project()).layers[0].view,undefined);
-    assert.equal(await page.evaluate(()=>pro.stats().errors.length),0);
+    const savedTemplate={format:'audiograph-pro',version:10,layers:[
+      layer('Fit',[{...n('near','value',{value:1}),x:40,y:40},{...n('far','background',{fill:'flat',c1:'#000000'}),x:8500,y:7500}],
+        [edge('far','image','FitOut','image')])
+    ]};
+    await page.evaluate(p=>{pro.importProject(p);window.prompt=()=> 'Fit regression';},savedTemplate);
+    await page.locator('#save').selectOption('template');
+    const nodesFit=()=>page.waitForFunction(()=>{
+      const viewport=document.getElementById('graphViewport').getBoundingClientRect(),nodes=[...document.querySelectorAll('#nodes .node')];
+      return viewport.width>0&&viewport.height>0&&nodes.length>0&&nodes.every(node=>{
+        const box=node.getBoundingClientRect();
+        return box.left>=viewport.left+1&&box.right<=viewport.right-1&&box.top>=viewport.top+1&&box.bottom<=viewport.bottom-1;
+      });
+    });
+    await page.locator('#modeAuto').click();
+    await page.evaluate(()=>pro.loadTemplate(pro.templates[0]));
+    await page.locator('#modeStudio').click();
+    await nodesFit();
+    await page.locator('#graphViewport').evaluate(viewport=>viewport.dispatchEvent(new WheelEvent('wheel',
+      {deltaX:10000,deltaY:10000,bubbles:true,cancelable:true})));
+    await page.locator('#templates').click();
+    await page.locator('#templateMenu').getByRole('button',{name:'Fit regression',exact:true}).click();
+    await nodesFit();
+    assert.equal((await project()).layers[0].nodes.find(n=>n.id==='far').x,8500,'Fitting saved templates preserves their node layout');
+    assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);
     assert.deepEqual(errors,[]);
-    console.log('ok - Universal scene camera, legacy migration, preview navigation, performance, undo, persistence, and mobile');
+    console.log('ok - Universal scene camera, legacy migration, preview navigation, performance, undo, persistence, mobile, and automatic template fitting');
   }finally{await browser?.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

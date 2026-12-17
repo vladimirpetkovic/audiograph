@@ -284,6 +284,31 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     assert.deepEqual(await particleState(),frozenParticles,'Rendering does not advance or rewrite the particle simulation');
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),particleProject,'Particle rendering leaves the saved project unchanged');
+    const largeScene=await page.evaluate(async()=>{
+      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-large-scenes-v1'),count=62501,
+        positions=new Float32Array(count*3),radii=new Float32Array(count).fill(.006),colors=new Float32Array(count*3).fill(1);
+      for(let i=0;i<count;i++){
+        positions[i*3]=(i%40-19.5)*.03;
+        positions[i*3+1]=(Math.floor(i/40)%40-19.5)*.03;
+        positions[i*3+2]=(Math.floor(i/1600)-19.5)*.03;
+      }
+      const settings=pro.getProject().settings,controller=new AbortController();settings.camera.dof=0;settings.background='#000000';
+      let session,status;
+      let onReady,onError;
+      const ready=new Promise((resolve,reject)=>{onReady=resolve;onError=reject;});
+      try{
+        session=await openPathTraceStill({snapshots:[{kind:'particles',positions,radii,colors}],settings,width:64,height:64,
+          signal:controller.signal,onReady,onStatus:(message,error)=>{status=message;if(error)onError(Error(message));}});
+        await ready;
+        const pixels=session.canvas.getContext('2d').getImageData(0,0,64,64).data;
+        let bright=0;for(let i=0;i<pixels.length;i+=4)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>30)bright++;
+        return {status,bright,pngBytes:(await session.save()).size};
+      }finally{controller.abort();await session?.dispose();}
+    });
+    assert.match(largeScene.status,/\| 500,008 triangles \| 62,501 particles$/,'Scenes above the former triangle cap produce traced samples');
+    assert.ok(largeScene.pngBytes>100,'Scenes above the former cap export an actual PNG');
+    assert.ok(largeScene.bright>10,'The large traced scene contains visible particle geometry');
+    console.log('Large-scene receipt',largeScene);
     assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);assert.deepEqual(errors,[]);
     const external=requests.slice(requestStart).filter(url=>!url.startsWith(new URL(pageUrl).origin+'/')&&!url.startsWith('blob:')&&!url.startsWith('data:'));
     assert.deepEqual(external,[],'Tracing makes no external network requests');

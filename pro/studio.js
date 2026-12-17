@@ -218,7 +218,7 @@ function restoreSnapshot(snapshot){tm.playing=false;groundPlacements.clear();sta
 function undo(){if(history.length){future.push(clone(state));restoreSnapshot(history.pop());message('Undone');}}
 function redo(){if(future.length){history.push(clone(state));restoreSnapshot(future.pop());message('Redone');}}
 function importProject(raw,label='Imported project'){
-  const clean=validate(raw),notice=legacyCameraNotice(raw);if(!clean.mapping&&state.mapping)clean.mapping=clone(state.mapping);tm.playing=false;sceneInspector=false;collisionMeshes.clear();groundPlacements.clear();rigidWorld.reset();sceneMotion.phase=0;sceneMotion.motion=clean.settings.camera.motion;commit(clean,notice?label+' '+notice:label);active=state.layers[0].id;selected=null;renderUI();fit();return clone(state);
+  const clean=validate(raw),notice=legacyCameraNotice(raw);if(!clean.mapping&&state.mapping)clean.mapping=clone(state.mapping);tm.playing=false;sceneInspector=false;collisionMeshes.clear();groundPlacements.clear();rigidWorld.reset();sceneMotion.phase=0;sceneMotion.motion=clean.settings.camera.motion;commit(clean,notice?label+' '+notice:label);active=state.layers[0].id;selected=null;renderUI();fit();requestAnimationFrame(fit);return clone(state);
 }
 // Chain nodes pass a shape/image (or an audio signal, e.g. Audio EQ) through: they splice into wires and heal when removed.
 const isChain=type=>{const t=TYPES[type],i=Object.entries(t.inputs).filter(([key])=>key!=='mask').map(([,type])=>type),o=Object.values(t.outputs);if(t.engine||!o.length)return false;
@@ -2432,9 +2432,12 @@ function startMove(event,n,box){
       commit(clone(state),label,before);});};
   box.addEventListener('pointermove',move);box.addEventListener('pointerup',end);box.addEventListener('pointercancel',end);
 }
+let fitPending=false;
 function fit(){
-  const g=graph(),vp=$('graphViewport');if(!g.nodes.length){view.x=20;view.y=20;view.zoom=.9;applyView();return;}
-  if(!vp.clientWidth||!vp.clientHeight)return;
+  const g=graph(),vp=$('graphViewport');
+  if(!vp.clientWidth||!vp.clientHeight){fitPending=true;return;}
+  fitPending=false;
+  if(!g.nodes.length){view.x=20;view.y=20;view.zoom=.9;applyView();return;}
   const sizes=nodeSizes();
   const minX=Math.min(...g.nodes.map(n=>n.x)),minY=Math.min(...g.nodes.map(n=>n.y));
   const maxX=Math.max(...g.nodes.map(n=>n.x+(sizes.get(n.id)?.[0]??190))),maxY=Math.max(...g.nodes.map(n=>n.y+(sizes.get(n.id)?.[1]??230)));
@@ -3589,7 +3592,7 @@ async function pathTraceStill(){
     const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
       lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js');
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-large-scenes-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
@@ -4331,7 +4334,7 @@ for(const g of document.querySelectorAll('.gutter')){
   };
 }
 applyLayout(false);
-new ResizeObserver(()=>renderWires()).observe($('graphViewport'));
+new ResizeObserver(()=>{if(fitPending)fit();else renderWires();}).observe($('graphViewport'));
 // ---------- projection mapping ----------
 // Map mode swaps the library for the mapping panel and shows draggable surfaces over the preview. The handles are
 // DOM (not drawn into the picture), so the Detach window only ever gets the clean mapped output.

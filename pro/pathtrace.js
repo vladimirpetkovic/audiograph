@@ -2,7 +2,6 @@ import {instanceMapper} from './rigid.js';
 import {sceneProjection} from './camera.js';
 import {environmentPixels} from './environment.js';
 
-const MAX_TRIANGLES=500000;
 let library;
 const load=()=>library??=import('./vendor/pathtracer.js');
 const clamp=v=>Math.max(0,Math.min(1,v));
@@ -19,7 +18,6 @@ export async function createTraceScene(snapshots,settings,width,height){
         const {positions,radii,colors}=snapshot,count=radii.length;
         if(!count)continue;
         triangles+=count*8;
-        if(triangles>MAX_TRIANGLES)throw Error('Path-trace preview supports up to 500,000 triangles; reduce particle or clone count');
         particleUnit??=own(new T.OctahedronGeometry(1,0));
         const source=particleUnit.getAttribute('position'),normal=particleUnit.getAttribute('normal'),
           vertexCount=source.count*count,pos=new Float32Array(vertexCount*3),norm=new Float32Array(vertexCount*3),rgb=new Float32Array(vertexCount*3);
@@ -91,7 +89,6 @@ export async function createTraceScene(snapshots,settings,width,height){
         const id=Math.round(instances[i*12+9]),faces=sourceGroups.get(id);
         if(!faces?.length)throw Error('Path-trace mesh instance is missing its source geometry');
         triangles+=faces.length;
-        if(triangles>MAX_TRIANGLES)throw Error('Path-trace preview supports up to 500,000 triangles; reduce clone count or mesh detail');
         const colorKey=u[54]===0?instances[i*12+10]:u[54]===3?instances[i*12+3]:0,key=id+':'+colorKey;
         let part=cache.get(key);
         if(!part){
@@ -198,12 +195,19 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:false,antialias:false});
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
   let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
-    dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,picking=false;
+    dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,picking=false,disposing=null;
   const dispose=()=>{
     closed=true;cancelAnimationFrame(raf);
     if(initializing)return;
-    controls?.dispose();controls=null;tracer?.dispose();tracer=null;model?.dispose();model=null;
-    if(renderer.hasInitialized()&&!rendererDisposed){renderer.dispose();rendererDisposed=true;}
+    if(disposing)return disposing;
+    controls?.dispose();controls=null;
+    const finish=()=>{
+      tracer?.dispose();tracer=null;model?.dispose();model=null;
+      if(renderer.hasInitialized()&&!rendererDisposed){renderer.dispose();rendererDisposed=true;}
+    };
+    // Join in-flight GPU readbacks before destroying their buffers.
+    disposing=tracer?tracer.getSampleCountsAsync().then(finish,error=>{onStatus('Path tracing cleanup: '+error.message,true);finish();}):Promise.resolve(finish());
+    return disposing;
   };
   signal.addEventListener('abort',dispose,{once:true});
   try{

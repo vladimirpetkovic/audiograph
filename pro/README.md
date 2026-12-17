@@ -28,8 +28,8 @@ Particles use their current GPU positions, size, palette and emissive brightness
 without advancing the simulation. The still uses small emissive octahedra for
 particle heads, not their raster trails or fluid volumes. The snapshot also
 excludes 2D layers, compositing masks/blends, haze and native motion blur; normal
-playback and video export are unchanged. Scenes are limited to 500,000 triangles;
-each particle head uses eight. Reduce simulation quality or emission if needed.
+playback and video export are unchanged. There is no fixed scene triangle limit;
+each particle head uses eight. Large scenes take longer and need more GPU memory.
 The pinned MIT-licensed
 `three-gpu-pathtracer` WebGPU backend is experimental; its dependencies and licenses
 are bundled in `vendor/pathtracer.*`, with the reproducible vendor build in
