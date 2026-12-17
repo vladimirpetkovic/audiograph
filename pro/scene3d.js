@@ -183,6 +183,7 @@ export function patchScene(patch){
   patch('render(st,k);ctx.drawImage(st.cv,0,0,W,H);','render(st,k);ctx.drawImage(st.cv,0,0,W,H);window.__agScene.place(ctx,W,H);');
   patch('render(st,k);ctx.drawImage(ecv,0,0,W,H);','render(st,k);ctx.drawImage(ecv,0,0,W,H);window.__agScene.place(ctx,W,H);');
   patch('ensureOut(st,W,H);','ensureOut(st,W,H);window.__agScene.beforePaint(ctx,W,H);');
+  patch('G.dev.queue.writeTexture({texture:st.rampTex},rampData(),','G.dev.queue.writeTexture({texture:st.rampTex},(window.__agScene.palette=rampData()),');
   patch('var lPlayModeL2=',`var _agLayerRotation=!_agIsSim(layoutMode)||window.__agObjectComposite;
       window.__agScene.layerPlacement(lCtx,sz,offCv,drawW,drawH,zoom,layer.params,_agLayerRotation,_rp.k);
       var lPlayModeL2=`);
@@ -200,7 +201,7 @@ function unproject(x,y,z,c){
 }
 export function installScene(w){
   let dev=null,targets=null,placement=null,enabled=false,wantSource=false,sourceFlow=null,sourceState=null,polyTargets=null,polyVertices=[],surfaceVerts=[],surfaceFaces=[];
-  let modelStretch=null,collisionMesh=null,wantCollision=false,wantBounds=false,layer=null;
+  let modelStretch=null,collisionMesh=null,wantCollision=false,wantBounds=false,layer=null,nativeFrame=null;
   const canvas=()=>{const c=w.document.createElement('canvas');return c;};
   const depth=canvas(),opaque=canvas(),depthOut=canvas(),opaqueOut=canvas();
   const source=canvas();
@@ -239,7 +240,7 @@ export function installScene(w){
     depthStencilAttachment:{view:targets.z.createView(),depthLoadOp:'clear',depthStoreOp:'discard',depthClearValue:1}});
   const api=w.__agScene={
     depth:depthOut,opaque:opaqueOut,source,sourceValid:false,sourceSerial:0,sourceEpoch:0,valid:false,
-    start(on,emit=false,flow=null,collide=false,bounds=false){enabled=on;wantSource=emit;wantCollision=collide;wantBounds=bounds;sourceFlow=flow;api.valid=false;api.sourceValid=false;api.boundsRadius=0;if(!collide){api.nativeCollider=null;api.collisionError=null;}if(!bounds){api.nativeBounds=null;api.boundsError=null;}layer=null;placement=null;polyVertices=[];surfaceVerts=[];surfaceFaces=[];api.surfaceMesh=null;api.matrix=null;},
+    start(on,emit=false,flow=null,collide=false,bounds=false){enabled=on;wantSource=emit;wantCollision=collide;wantBounds=bounds;sourceFlow=flow;api.valid=false;api.sourceValid=false;api.boundsRadius=0;nativeFrame=null;if(!collide){api.nativeCollider=null;api.collisionError=null;}if(!bounds){api.nativeBounds=null;api.boundsError=null;}layer=null;placement=null;polyVertices=[];surfaceVerts=[];surfaceFaces=[];api.surfaceMesh=null;api.matrix=null;},
     layerPlacement(ctx,sz,off,drawW,drawH,zoom,params,rotate,cover){
       if(!(enabled||wantSource||wantCollision||wantBounds))return;
       const {width,height}=w.frameCv,dpr=sz.dpr,c=ctx.canvas;
@@ -276,6 +277,7 @@ export function installScene(w){
     },
     native(st,enc,mesh,n,P){
       if(!enabled&&!wantSource&&!wantCollision&&!wantBounds)return;
+      nativeFrame={st,mesh,n};
       api.matrix=Array.from(st.cu.slice(0,16));api.distance=st.g3dist;
       if((wantCollision||wantBounds)&&(api.colliderArray!==mesh.arr||api.colliderCount!==n)){
         api.colliderArray=mesh.arr;api.colliderCount=n;api.collisionError=null;api.boundsError=null;api.nativeCollider=null;api.nativeBounds=null;
@@ -304,6 +306,20 @@ export function installScene(w){
         w.__agPbr.depth(pass,st,mesh,n,P,i===1);pass.end();
       }
       api.valid=true;
+    },
+    async captureNative(){
+      const map=api.mapper();
+      if(!nativeFrame||!map||api.groundOnly)throw Error('Path tracing requires a ready 3D Object in Normal rendering or a solid Cloner');
+      const {st,mesh,n}=nativeFrame,u=st.cu.slice();
+      if(!n||!mesh.tris)throw Error('The object has no visible mesh instances');
+      if(u[53]!==0)throw Error('Path tracing requires solid rendering, not wire or edges');
+      const buffer=dev.createBuffer({size:n*48,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      const encoder=dev.createCommandEncoder();encoder.copyBufferToBuffer(st.ibuf,0,buffer,0,n*48);dev.queue.submit([encoder.finish()]);
+      try{
+        await buffer.mapAsync(GPUMapMode.READ);
+        const instances=new Float32Array(buffer.getMappedRange()).slice();
+        return {arr:mesh.arr,uv:mesh.pbrUV,groups:mesh.pbrGroups,instances,u,map,palette:api.palette?.slice()};
+      }finally{buffer.destroy();}
     },
     stretchModel(model){
       const s=w.__agCam?.stretch||[1,1,1],pose=w.__agObjectTransform,scale=w.__agCam?.scale||1,
@@ -445,7 +461,7 @@ export function installScene(w){
       }
     },
     placement:()=>placement,
-    destroy(){w.__agPalette?.destroy();api.disposeRigid();api.colliderPending?.destroy();api.colliderPending=null;destroyTargets();destroySource();if(polyTargets){polyTargets.z.destroy();polyTargets.buffer?.destroy();polyTargets.canvas.getContext('webgpu').unconfigure();polyTargets=null;}for(const c of [depth,opaque])c.getContext('webgpu')?.unconfigure();api.valid=false;}
+    destroy(){nativeFrame=null;w.__agPalette?.destroy();api.disposeRigid();api.colliderPending?.destroy();api.colliderPending=null;destroyTargets();destroySource();if(polyTargets){polyTargets.z.destroy();polyTargets.buffer?.destroy();polyTargets.canvas.getContext('webgpu').unconfigure();polyTargets=null;}for(const c of [depth,opaque])c.getContext('webgpu')?.unconfigure();api.valid=false;}
   };
   installRigid(w,api);
   return api;

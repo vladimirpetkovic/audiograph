@@ -5,6 +5,18 @@ server or at `/audiograph/pro/`. The regular app at `../index.html` stays unchan
 and is the engine. There is no build step and nothing to install; it uses no CDN,
 uploads or remote services.
 
+**Scene settings → Output → Path trace still** opens an experimental, local
+WebGPU path-traced snapshot of Normal 3D Objects, solid Cloners and the shared
+ground. It uses the scene camera, imported PBR textures, HDR/EXR environment and
+the first mesh's key light. Set 16, 64 or 256 samples, adjust lens depth of field
+and focus, then **Save PNG**. Closing restores playback without changing the
+scene. The snapshot excludes 2D layers, particles, graph image effects, compositing
+masks/blends, haze and motion blur; normal playback and video export are unchanged.
+Scenes are limited to 500,000 instanced triangles. The pinned MIT-licensed
+`three-gpu-pathtracer` WebGPU backend is experimental; its dependencies and licenses
+are bundled in `vendor/pathtracer.*`, with the reproducible vendor build in
+`tools/pathtracer/` (`npm ci && npm run build` in that directory).
+
 ## How it works
 
 Every **layer** is a graph that ends in an **Output**. Layers stack in the preview,

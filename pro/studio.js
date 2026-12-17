@@ -3523,6 +3523,70 @@ function changeResolution(height){
 function editScene(key,value,label){
   return edit(s=>{s.settings={...s.settings,[key]:value};},label);
 }
+async function pathTraceStill(){
+  if(document.getElementById('pathTraceDialog'))return;
+  if(recorder||recordStarting||exporting)throw Error('Stop recording or exporting before path tracing');
+  if(!navigator.gpu)throw Error('Path tracing requires WebGPU in a supported browser');
+  const wasPaused=paused,wasPlaying=!!audio.source;
+  if(wasPlaying)stopAudio(true);
+  setPaused(true);
+  const dialog=el('dialog','ag-dialog pathtrace-dialog');dialog.id='pathTraceDialog';
+  dialog.setAttribute('aria-labelledby','pathTraceTitle');
+  const title=el('h2','','Path trace still (experimental)');title.id='pathTraceTitle';
+  const image=el('div','pathtrace-image'),controls=el('div','pathtrace-controls'),status=el('p','data-status','Capturing meshes...');
+  status.id='pathTraceStatus';status.setAttribute('role','status');
+  const actions=el('div','insp-actions'),save=el('button','btn','Save PNG'),close=el('button','btn','Close');
+  save.id='pathTraceSave';
+  save.type=close.type='button';save.disabled=true;
+  const controller=new AbortController();let session=null;
+  const onStatus=(text,error=false)=>{
+    if(controller.signal.aborted)return;
+    status.textContent=text;status.classList.toggle('error',error);
+    if(error){save.disabled=true;controls.inert=true;}
+  };
+  dialog.addEventListener('keydown',e=>e.stopPropagation());
+  close.onclick=()=>dialog.close();
+  dialog.onclose=()=>{
+    controller.abort();session?.dispose();dialog.remove();setPaused(wasPaused);
+    if(wasPlaying)play().catch(error=>message('Audio: '+error.message,true));
+  };
+  save.onclick=async()=>{
+    save.disabled=true;
+    try{
+      const blob=await session.save();if(controller.signal.aborted)return;
+      const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`audiograph-pathtrace-${Date.now()}.png`;a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),5000);
+    }catch(error){onStatus(error.message,true);}
+    finally{if(!controller.signal.aborted&&!status.classList.contains('error'))save.disabled=false;}
+  };
+  actions.append(save,close);dialog.append(title,image,controls,status,actions);document.body.append(dialog);dialog.showModal();
+  try{
+    draw(elapsed,0);
+    const traceRenderers=[...sharedRenderers].filter(id=>engines.get(id)?.mode==='simcloner'&&
+      state.layers.some(g=>g.visible&&g.opacity>0&&g.nodes.some(n=>n.id===id)));
+    if(!traceRenderers.length)throw Error('Add a 3D Object in Normal rendering or a solid Cloner before path tracing');
+    const snapshots=await Promise.all(traceRenderers.map(id=>engines.get(id).w.__agScene.captureNative()));
+    controller.signal.throwIfAborted();
+    const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
+      lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
+    settings.camera=cameraPose(settings.camera,sceneMotion.phase);
+    const {openPathTraceStill}=await import('./pathtrace.js');
+    controller.signal.throwIfAborted();
+    session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,
+      onReady:()=>{if(!controller.signal.aborted){save.disabled=false;dialog.dataset.ready='true';}}});
+    if(controller.signal.aborted){session.dispose();return;}
+    session.canvas.setAttribute('aria-label','Path-traced meshes and ground; overlays, post FX and motion blur excluded');image.append(session.canvas);
+    controls.append(ui.field('Samples',ui.chips({options:[[16,'16'],[64,'64'],[256,'256']],value:64,onChange:v=>session.samples(+v)})));
+    const lens=el('div');let dof=settings.performance?.lensEffects===false?0:settings.camera.dof,focus=settings.camera.focus;
+    for(const [label,value,set] of [['Depth of field',dof,v=>{dof=v;}],['Focus',focus,v=>{focus=v;}]]){
+      const input=el('input');Object.assign(input,{type:'range',min:0,max:100,step:1,value});
+      input.setAttribute('aria-label',label);
+      input.oninput=()=>{set(+input.value);save.disabled=true;session.lens(dof,focus);};
+      lens.append(ui.field(label,input));
+    }
+    controls.append(lens);
+  }catch(error){if(!controller.signal.aborted)onStatus(error.message,true);}
+}
 function renderSceneCamera(root){
   const camera=state.settings.camera;
   root.append(el('p','insp-note','One camera for 3D objects, cloners, 3D particles, fluids, and environments. Preview navigation moves this camera.'));
@@ -3677,6 +3741,9 @@ function renderSceneSettings(root){
   const output=group('Output'),sizes=OUTPUT_SIZES.map(h=>[h,h===2160?'4K':`${h}p`]),video={...exportPrefs,...settings.video};
   field(output,'Live resolution',settings.resolution??preferredResolution,sizes,setSceneResolution);
   output.append(el('p','insp-note','Sets the size of the preview, snapshots, recordings and detached output.'));
+  const trace=el('button','btn','Path trace still');trace.type='button';
+  trace.title='Experimental mesh-only still with lens depth of field. Uses the scene camera and first mesh light; excludes 2D layers, particles, masks/blends, post FX, haze and motion blur.';
+  trace.onclick=()=>pathTraceStill().catch(error=>message(error.message,true));output.append(trace);
   const videoField=(label,key,choices)=>field(output,label,video[key],choices,v=>{
     const next={...video,[key]:v};
     if(!editScene('video',next,'Updated video export defaults'))return false;
@@ -5256,6 +5323,7 @@ window.pro={
     start:tmStart,stop:()=>{tm.playing=false;tmStatus();},scrub:v=>{tm.playing=false;tm.scrub(v);return tmSetPair();},apply:()=>attempt(tmApply),
     status:()=>({...tm.pair(),playing:tm.playing,position:tm.position,node:tmNode})},
   pause:v=>setPaused(v===undefined?!paused:!!v),
+  pathTraceStill,
   getProject:()=>clone(state),layout:()=>({...layout,hidden:{...layout.hidden}}),validate,importProject,addNode,addLayer,addSetup,setups:()=>LAYER_SETUPS.map(s=>s[0]),connect:connection,undo,redo,loadTemplate,templates:Object.keys(TEMPLATES).filter(n=>!RETIRED.has(n)),
   select:id=>{selected=id;multi.clear();renderUI();},selectNodes:ids=>setSelection(ids),selection:()=>selIds(),copy:()=>copySel(),paste:(x,y)=>pasteNodes(clip,x,y),saveCustom:n=>saveCustom(n),customNodes:()=>customNodes(),removeCustom:n=>removeCustom(n),selectLayer:id=>{if(!state.layers.some(g=>g.id===id))throw Error('Missing layer');active=id;selected=null;renderUI();},
   setProperty:(id,key,value)=>edit((p,g)=>{const n=g.nodes.find(n=>n.id===id);if(!n)throw Error('Missing node');if(isEngine(n.type)&&(key==='mode'||key==='render'))setMode(g,n,value,key);else n.props[key]=value;},'Updated node property'),

@@ -494,6 +494,12 @@ body:not(.ws-studio) .studio-only,body:not(.ws-studio) #selectionHint{display:no
 .ag-dialog::backdrop{background:#000b;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .ag-dialog h2{font:600 .85rem/1 var(--sans);letter-spacing:.15em;text-transform:uppercase;color:#fff;margin-bottom:14px}
 .ag-dialog>.btn{margin-top:18px}
+.ag-dialog.pathtrace-dialog{max-width:1000px}
+.pathtrace-dialog h2{letter-spacing:normal;text-transform:none}
+.pathtrace-image canvas{display:block;width:100%;height:auto;max-height:58vh;object-fit:contain}
+.pathtrace-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}
+.pathtrace-controls>.prop-row{min-width:190px}
+.pathtrace-dialog .error{color:var(--hot)}
 .ag-dialog .insp-section{margin-top:12px}
 .ag-dialog .insp-note+.insp-note{margin-top:6px}
 .ag-dialog.depth-dialog{max-width:960px;max-height:calc(85dvh / var(--uiz));padding:16px}
