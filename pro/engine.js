@@ -503,7 +503,8 @@ export class EmitterEngine {
     }else if(soundActor){
       job={...job,response:{intensity:job.mods._soundIntensity??100,punch:job.mods._soundPunch??60,release:job.mods._soundRelease??220,dynamics:job.mods._soundDynamics??50}};
     }
-    if(performanceSettings?.lensEffects===false)job={...job,mods:{...job.mods,pG3Dof:0,pG3Mb:0}};
+    if(performanceSettings?.dof===false||performanceSettings?.motionBlur===false)job={...job,mods:{...job.mods,
+      ...(performanceSettings.dof===false?{pG3Dof:0}:{}),...(performanceSettings.motionBlur===false?{pG3Mb:0}:{})}};
     w.__agObjectComposite=!!job.sceneObject;
     w.__agScene.start(!!job.wantDepth,!!job.wantSource,job.surfaceFlowTime==null?null:flowPhase(job.surfaceFlowTime),!!job.wantCollision,!!job.wantBounds);
     w.__agScene.rigidConfig=job.rigid||null;
@@ -706,7 +707,8 @@ export class EmitterEngine {
       if(w._agIsSim(l.layout)&&performanceSettings?.simulation&&performanceSettings.simulation!=='node'){
         l.params._sim={...l.params._sim,q:performanceSettings.simulation};
       }
-      if(performanceSettings?.lensEffects===false){l.params.pG3Dof=0;l.params.pG3Mb=0;}
+      if(performanceSettings?.dof===false)l.params.pG3Dof=0;
+      if(performanceSettings?.motionBlur===false)l.params.pG3Mb=0;
     }
     this.mode='templateMorph';w.pmActive=true;w.pmSpinLive=true;w.stackMode=true;
     w.stackLayouts=blend.layers;w.activeLayerIdx=0;w.layoutMode=blend.layers[0].layout;w.canvasBg='#000000';

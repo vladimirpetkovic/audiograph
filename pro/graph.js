@@ -1092,8 +1092,8 @@ export function cleanView(v){
 export const OUTPUT_SIZES=[540,720,1080,1440,2160];
 export const VIDEO_QUALITIES=['standard','high','max'];
 export const LIVE_FRAME_RATES=[15,24,30];
-export const SIM_QUALITIES=[['node','Use node settings'],['low','Low'],['med','Medium'],['high','High'],['ultra','Ultra']];
-export const SCENE_PERFORMANCE={fps:30,simulation:'node',lensEffects:true};
+export const SIM_QUALITIES=[['node','Node'],['low','Low'],['med','Medium'],['high','High'],['ultra','Ultra']];
+export const SCENE_PERFORMANCE={fps:30,simulation:'node',dof:true,motionBlur:true};
 export const SCENE_CAMERA_PROPS={
   ...Object.fromEntries(['turn','tilt','zoom','focal','dof','focus','blur'].map(k=>[k,TYPES.camera3d.props[k]])),
   zoom:n('Zoom',8,.01,300,.01,{unit:'%'}),
@@ -1148,9 +1148,13 @@ function cleanSceneSettings(s){
   if(s.performance!==undefined){
     const p=s.performance;
     if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Invalid scene performance settings');
-    const {fps,simulation,lensEffects}={...SCENE_PERFORMANCE,...p};
-    if(!LIVE_FRAME_RATES.includes(fps)||!SIM_QUALITIES.some(([key])=>key===simulation)||typeof lensEffects!=='boolean')throw Error('Invalid scene performance settings');
-    out.performance={fps,simulation,lensEffects};
+    const {fps,simulation}={...SCENE_PERFORMANCE,...p},
+      dof=p.dof===undefined?(p.lensEffects??SCENE_PERFORMANCE.dof):p.dof,
+      motionBlur=p.motionBlur===undefined?(p.lensEffects??SCENE_PERFORMANCE.motionBlur):p.motionBlur;
+    if(!LIVE_FRAME_RATES.includes(fps)||!SIM_QUALITIES.some(([key])=>key===simulation)||
+      typeof dof!=='boolean'||typeof motionBlur!=='boolean'||
+      p.lensEffects!==undefined&&typeof p.lensEffects!=='boolean')throw Error('Invalid scene performance settings');
+    out.performance={fps,simulation,dof,motionBlur};
   }
   if(s.camera!==undefined){
     if(s.camera!==null){

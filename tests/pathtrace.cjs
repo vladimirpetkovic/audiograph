@@ -27,7 +27,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     const requestStart=requests.length;
     const before=await page.evaluate(()=>pro.getProject());
     await page.getByRole('button',{name:'Scene settings',exact:true}).click();
-    await page.getByRole('button',{name:'Path trace still',exact:true}).click();
+    await page.getByRole('button',{name:'Render still',exact:true}).click();
     const dialog=page.locator('#pathTraceDialog'),status=page.locator('#pathTraceStatus');
     const ready=async()=>{
       await page.waitForFunction(()=>{
@@ -70,6 +70,29 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     const sharpEdge=await edgeEnergy(),first=await png();
     assert.deepEqual([...first.subarray(0,8)],[137,80,78,71,13,10,26,10]);assert.ok(first.length>10000);
     assert.equal(first.readUInt32BE(16),960);assert.equal(first.readUInt32BE(20),540);
+    const canvas=dialog.locator('canvas'),thumb=()=>canvas.evaluate(source=>{
+      const c=document.createElement('canvas');c.width=160;c.height=90;
+      const ctx=c.getContext('2d');ctx.drawImage(source,0,0,c.width,c.height);
+      return [...ctx.getImageData(0,0,c.width,c.height).data];
+    }),difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
+    const originalView=await thumb(),box=await canvas.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+90,y+45,{steps:5});await page.mouse.up();
+    await settled();const orbited=await thumb();
+    assert.ok(difference(originalView,orbited)>3,'Dragging orbits the traced camera and restarts a completed render');
+    await page.keyboard.down('Shift');await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+75,y+30,{steps:5});await page.mouse.up();await page.keyboard.up('Shift');
+    await settled();const panned=await thumb();
+    assert.ok(difference(orbited,panned)>3,'Shift-drag pans the traced camera');
+    const invalidated=await canvas.evaluate(c=>{
+      c.dispatchEvent(new WheelEvent('wheel',{deltaY:-400,bubbles:true,cancelable:true}));
+      return {disabled:document.getElementById('pathTraceSave').disabled,ready:document.getElementById('pathTraceDialog').dataset.ready,
+        status:document.getElementById('pathTraceStatus').textContent};
+    });
+    assert.equal(invalidated.disabled,true);assert.equal(invalidated.ready,undefined);assert.equal(invalidated.status,'Rendering...');
+    await ready();await settled();
+    assert.ok(difference(panned,await thumb())>3,'Scrolling zooms the traced camera');
+    await dialog.getByRole('button',{name:'Reset view',exact:true}).click();await settled();
+    assert.ok(difference(originalView,await thumb())<2,'Reset view restores the original camera framing');
     await dialog.getByLabel('Depth of field',{exact:true}).evaluate(el=>{
       el.value=100;el.dispatchEvent(new Event('input',{bubbles:true}));
     });
@@ -125,9 +148,34 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     await page.evaluate(()=>pro.pathTraceStill());await ready();
     assert.ok((await png()).length>10000,'Multiple transformed meshes, default ground, and EXR lighting render together');
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    const vivid=structuredClone(scene);vivid.settings.ground.enabled=false;
+    vivid.layers[0].nodes.push(
+      {id:'material',type:'material',x:200,y:0,props:{emission:100,roughness:80,metallic:0}},
+      {id:'palette',type:'palette',x:400,y:0,props:{mode:'toneramp',stops:[{c:'#1046b5'},{c:'#1084b5'}]}},
+      {id:'light',type:'light',x:600,y:0,props:{key:0,ambient:0}});
+    vivid.layers[0].edges=[{from:'mesh',out:'shape',to:'material',input:'shape'},
+      {from:'material',out:'shape',to:'palette',input:'shape'},{from:'palette',out:'shape',to:'light',input:'shape'},
+      {from:'light',out:'shape',to:'out',input:'image'}];
+    await page.evaluate(p=>{pro.pause(true);pro.importProject(p);pro.draw();},vivid);
+    await page.waitForFunction(()=>pro.engine('mesh')?.w?.agSim.status()==='ready',null,{timeout:45000});
+    const lighting=await page.evaluate(async()=>{
+      pro.draw();const {u}=await pro.engine('mesh').w.__agScene.captureNative();return {emission:u[51],key:u[23],ambient:u[204]};
+    });
+    assert.ok(lighting.emission>1&&lighting.key===0&&lighting.ambient===0,'Regression scene is visible only through self-illumination');
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    await dialog.locator('button[data-value="16"]').click();await settled();
+    const glow=await page.locator('#pathTraceDialog canvas').evaluate(c=>{
+      const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data,sum=[0,0,0];let n=0;
+      for(let i=0;i<pixels.length;i+=4)if(pixels[i+2]>40){n++;for(let j=0;j<3;j++)sum[j]+=pixels[i+j];}
+      return {mean:sum.map(v=>v/Math.max(1,n)),n};
+    });
+    console.log('Emissive palette receipt',glow);
+    assert.ok(glow.n>1000&&glow.mean[2]>150&&glow.mean[0]<glow.mean[2]*.55,'Self-illumination must retain both emission brightness and palette colour');
+    if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT.replace('.png','-emission.png')});
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);assert.deepEqual(errors,[]);
     const external=requests.slice(requestStart).filter(url=>!url.startsWith(`http://127.0.0.1:${server.address().port}/`)&&!url.startsWith('blob:')&&!url.startsWith('data:'));
     assert.deepEqual(external,[],'Tracing makes no external network requests');
-    console.log('PASS: offline path tracing, real PNG, lens reset, imported PBR, cancellation, raster restoration');
+    console.log('PASS: offline path tracing, palette emission, orbit/pan/zoom/reset, real PNG, optical DoF, imported PBR, cancellation, raster restoration');
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -32,6 +32,18 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     const savedGround={...scene,settings:{ground:{color:'#b98152'}}};
     assert.equal((await page.evaluate(p=>pro.validate(p),savedGround)).settings.ground.color,'#b98152','Saved ground colours are preserved');
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.gravity,undefined,'Scene settings have no global gravity');
+    for(const enabled of [false,true]){
+      const legacy=await page.evaluate(({scene,enabled})=>{
+        scene.settings.performance={fps:30,simulation:'node',lensEffects:enabled};
+        return pro.validate(scene).settings.performance;
+      },{scene,enabled});
+      assert.deepEqual(legacy,{fps:30,simulation:'node',dof:enabled,motionBlur:enabled},'Legacy combined lens preferences migrate without changing either effect');
+    }
+    const independent=await page.evaluate(scene=>{
+      scene.settings.performance={lensEffects:false,dof:true,motionBlur:false};
+      return pro.validate(scene).settings.performance;
+    },scene);
+    assert.deepEqual(independent,{fps:30,simulation:'node',dof:true,motionBlur:false},'Independent flags override the legacy combined preference');
     await page.evaluate(scene=>{pro.dissolve(false);pro.importProject(scene);},scene);
     await page.waitForFunction(()=>['particles','other'].every(id=>pro.engine(id)?.w?.agSim.stats().live>0));
     await page.evaluate(()=>pro.pause(true));
@@ -98,17 +110,26 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
       return {applied:e.applied?._sim.q,active:s.layers[s.simUid]?.q,live:Object.values(s.layers).map(l=>l.q)};
     }));
     const baseline=await tiers();
+    const lensButton=name=>field('3D lens effects').getByRole('button',{name,exact:true});
+    await lensButton('Motion blur').click();
+    assert.equal((await project()).settings.performance.dof,true,'Disabling motion blur leaves DoF enabled');
+    assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),45,'Disabling motion blur preserves the native DoF pass');
+    await lensButton('Motion blur').click();
     await choose('Live frame-rate cap','15');
     await choose('WebGPU simulation quality','low');
-    await choose('3D lens effects','false');
+    await lensButton('DoF').click();
+    assert.equal((await project()).settings.performance.motionBlur,true,'Disabling DoF leaves motion blur enabled');
+    assert.equal(await lensButton('DoF').getAttribute('aria-pressed'),'false');
+    assert.equal(await lensButton('Motion blur').getAttribute('aria-pressed'),'true');
+    await lensButton('Motion blur').click();
     const tuned=await project();
-    assert.deepEqual(tuned.settings.performance,{fps:15,simulation:'low',lensEffects:false});
+    assert.deepEqual(tuned.settings.performance,{fps:15,simulation:'low',dof:false,motionBlur:false});
     assert.equal(tuned.settings.background,'#102030');
     assert.equal(tuned.settings.video.quality,'max');
     const reduced=await tiers();
     assert.ok(reduced.every(s=>s.applied==='low'&&s.active==='low'),JSON.stringify(reduced));
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg),null);
-    await field('3D lens effects').locator('button[data-value="false"]').focus();
+    await lensButton('Motion blur').focus();
     await page.keyboard.press('Escape');assert.equal(await panel.isVisible(),false);
     assert.equal(await gear.evaluate(el=>document.activeElement===el),true);
     const preview=await page.locator('#preview').boundingBox();
@@ -116,7 +137,7 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+40,y+25);await page.mouse.up();
     assert.equal((await project()).settings.camera.turn,64,'Preview orbit edits the shared camera');
     await page.evaluate(()=>pro.undo());
-    await page.evaluate(()=>{pro.undo();pro.undo();});
+    await page.evaluate(()=>{pro.undo();pro.undo();pro.undo();});
     assert.deepEqual((await tiers()).map(s=>s.active),baseline.map(s=>s.active));
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),45);
     await page.evaluate(p=>pro.importProject(JSON.parse(JSON.stringify(p))),tuned);
@@ -130,11 +151,27 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await field('Haze end').fill('1');await field('Haze end').dispatchEvent('change');
     assert.equal((await project()).settings.lighting.hazeEnd,tuned.settings.lighting.hazeEnd,'Invalid haze ranges restore the last valid setting');
     assert.equal(await field('Haze end').inputValue(),String(tuned.settings.lighting.hazeEnd));
+    const balancedRows=async()=>{
+      for(const label of ['Live resolution','WebGPU simulation quality']){
+        const rows=await field(label).locator('button').evaluateAll(buttons=>{
+          const rows={};for(const button of buttons){const top=Math.round(button.getBoundingClientRect().top);rows[top]=(rows[top]||0)+1;}
+          return Object.values(rows);
+        });
+        assert.deepEqual(rows,[3,2],`${label} uses balanced rows without an orphaned choice`);
+      }
+    };
+    await balancedRows();
+    const renderSpacing=await panel.getByRole('button',{name:'Render still',exact:true}).evaluate(button=>
+      button.getBoundingClientRect().top-button.previousElementSibling.getBoundingClientRect().bottom);
+    assert.ok(renderSpacing>=14,'Render still has clear separation from video settings');
+    await lensButton('Motion blur').scrollIntoViewIfNeeded();
     await page.screenshot({path:'/tmp/audiograph-scene-controls-desktop.png',fullPage:true});
     await page.setViewportSize({width:390,height:740});
     const box=await panel.boundingBox();
     assert.ok(box.x>=0&&box.x+box.width<=390);
     assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),true,'Mobile inspector has no horizontal overflow');
+    await balancedRows();
+    await lensButton('Motion blur').scrollIntoViewIfNeeded();
     await page.screenshot({path:'/tmp/audiograph-scene-controls-mobile.png',fullPage:true});
     await panel.getByRole('button',{name:'Done'}).click();
     const conflict=structuredClone(scene),other=conflict.layers[3];

@@ -18,7 +18,8 @@ export async function createTraceScene(snapshots,settings,width,height){
       const {arr,uv,groups,instances,u,map,palette}=snapshot,cache=new Map(),materials=new Map();
       const material=source=>{
         if(materials.has(source))return materials.get(source);
-        const m=own(new T.MeshPhysicalMaterial({
+        const Material=!source&&u[51]>0?T.MeshPhysicalNodeMaterial:T.MeshPhysicalMaterial;
+        const m=own(new Material({
           color:source?new T.Color(...source.base.slice(0,3)):new T.Color(1,1,1),
           roughness:source?source.roughness:Math.max(.05,u[48]),metalness:source?source.metallic:u[49],
           opacity:u[50]*(source&&source.alphaMode!=='OPAQUE'?source.base[3]:1),
@@ -57,7 +58,7 @@ export async function createTraceScene(snapshots,settings,width,height){
             texture.needsUpdate=true;m[name]=texture;
           }
           m.normalScale.setScalar(source.normalScale);
-        }else{m.emissive.setRGB(1,1,1);m.emissiveIntensity=u[51];}
+        }else if(u[51]>0)m.emissiveNode=T.attribute('color','vec4').rgb.mul(u[51]);
         materials.set(source,m);return m;
       };
       const sourceGroups=new Map();
@@ -153,29 +154,33 @@ export async function createTraceScene(snapshots,settings,width,height){
       pose.right[0],pose.up[0],-pose.forward[0],pose.eye[0],
       pose.right[1],pose.up[1],-pose.forward[1],pose.eye[1],
       pose.right[2],pose.up[2],-pose.forward[2],pose.eye[2],0,0,0,1);
+    camera.matrix.decompose(camera.position,camera.quaternion,camera.scale);camera.matrixAutoUpdate=true;
+    camera.up.set(0,pose.up[1]<0?-1:1,0);
     camera.updateMatrixWorld(true);camera.updateProjectionMatrix();scene.updateMatrixWorld(true);
-    const setLens=(dof,focus)=>{
-      camera.focusDistance=Math.max(.001,pose.distance+(focus-50)/50*2);
+    const setLens=(dof,focus,distance=pose.distance)=>{
+      camera.focusDistance=Math.max(.001,distance+(focus-50)/50*2);
       // Match the existing 0..100 artistic aperture range in scene units, with a pinhole at zero.
       camera.bokehSize=dof*2;
     };
-    setLens(settings.performance?.lensEffects===false?0:settings.camera.dof,settings.camera.focus);
-    return {scene,camera,objects,triangles,dispose,setLens};
+    setLens(settings.performance?.dof===false?0:settings.camera.dof,settings.camera.focus);
+    const target=pose.eye.map((v,j)=>v+pose.forward[j]*pose.distance);
+    return {scene,camera,target,objects,triangles,dispose,setLens};
   }catch(error){dispose();throw error;}
 }
 
-export async function openPathTraceStill({snapshots,settings,width,height,signal,onStatus,onReady}){
+export async function openPathTraceStill({snapshots,settings,width,height,signal,onStatus,onReady,onInvalidate}){
   if(!navigator.gpu)throw Error('Path tracing requires WebGPU in a supported browser');
   const T=await load();
   signal.throwIfAborted();
   const canvas=document.createElement('canvas'),gpuCanvas=document.createElement('canvas'),
     renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:false,antialias:false});
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
-  let tracer,model,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false;
+  let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
+    dof=settings.performance?.dof===false?0:settings.camera.dof,focus=settings.camera.focus;
   const dispose=()=>{
     closed=true;cancelAnimationFrame(raf);
     if(initializing)return;
-    tracer?.dispose();tracer=null;model?.dispose();model=null;
+    controls?.dispose();controls=null;tracer?.dispose();tracer=null;model?.dispose();model=null;
     if(renderer.hasInitialized()&&!rendererDisposed){renderer.dispose();rendererDisposed=true;}
   };
   signal.addEventListener('abort',dispose,{once:true});
@@ -189,6 +194,10 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     device.lost.then(info=>{if(!closed)fail(Error('GPU device lost: '+info.message));});
     onStatus('Building scene...');
     model=await createTraceScene(snapshots,settings,width,height);signal.throwIfAborted();
+    canvas.tabIndex=0;
+    canvas.addEventListener('pointerdown',()=>canvas.focus({preventScroll:true}));
+    controls=new T.OrbitControls(model.camera,canvas);controls.target.fromArray(model.target);
+    controls.minDistance=.01;controls.maxDistance=10000;controls.update();controls.saveState();controls.listenToKeyEvents(canvas);
     tracer=new T.WebGPUPathTracer(renderer);tracer.maxBounces=6;tracer.maxSamples=64;tracer.dynamicLowRes=false;
     tracer.frameBudget=131072;tracer.adaptiveFrameBudget=false;tracer.renderDelay=0;tracer.fadeDuration=0;tracer.minSamples=0;
     tracer.addEventListener('progress',e=>{if(!closed&&e.stage!=='rendering')onStatus(e.stage==='compiling'?'Compiling shaders...':'Building scene...');});
@@ -212,9 +221,16 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
       raf=requestAnimationFrame(tick);
     };
     const resume=()=>{lastRead=0;if(!raf)raf=requestAnimationFrame(tick);};
+    const invalidate=()=>{
+      if(closed)return;
+      revision++;ready=false;model.setLens(dof,focus,controls.getDistance());model.camera.updateMatrixWorld(true);
+      tracer.updateCamera();onInvalidate?.();onStatus('Rendering...');resume();
+    };
+    controls.addEventListener('change',invalidate);
     raf=requestAnimationFrame(tick);
     return {canvas,dispose,
-      lens:(dof,focus)=>{revision++;ready=false;model.setLens(dof,focus);tracer.updateCamera();resume();},
+      lens:(aperture,plane)=>{dof=aperture;focus=plane;invalidate();},
+      resetView:()=>controls.reset(),
       samples:value=>{revision++;tracer.maxSamples=value;resume();},
       save:()=>new Promise((resolve,reject)=>{
         if(!ready||closed){reject(Error('Wait for a traced sample before saving'));return;}

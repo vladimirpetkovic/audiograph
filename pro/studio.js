@@ -1381,7 +1381,7 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         const {canvas,ctx}=surface(n.id),depth=surface(n.id+':depth'),st=nstate(n.id,()=>({})),kind=LANDSCAPES[n.type];
         advanceLandscape(st,p,input(n,'audio')??projectSignal(),paused?0:dt,time,kind);
         const distance=drawLandscape(ctx,WIDTH,HEIGHT,kind,p,st,sceneCamera,{depth:depth.ctx,
-          environment:state.settings.environment,lensEffects:performanceSettings?.lensEffects,shadows:state.settings.lighting.shadows});
+          environment:state.settings.environment,depthOfField:performanceSettings?.dof,motionBlur:performanceSettings?.motionBlur,shadows:state.settings.lighting.shadows});
         sharedViewLayers.add(g.id);
         const opacity=p.compOpacity/100;
         if(opacity<1){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=`rgba(0,0,0,${opacity})`;ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.globalCompositeOperation='source-over';}
@@ -3532,17 +3532,17 @@ async function pathTraceStill(){
   setPaused(true);
   const dialog=el('dialog','ag-dialog pathtrace-dialog');dialog.id='pathTraceDialog';
   dialog.setAttribute('aria-labelledby','pathTraceTitle');
-  const title=el('h2','','Path trace still (experimental)');title.id='pathTraceTitle';
+  const title=el('h2','','Render still (experimental)');title.id='pathTraceTitle';
   const image=el('div','pathtrace-image'),controls=el('div','pathtrace-controls'),status=el('p','data-status','Capturing meshes...');
   status.id='pathTraceStatus';status.setAttribute('role','status');
-  const actions=el('div','insp-actions'),save=el('button','btn','Save PNG'),close=el('button','btn','Close');
+  const actions=el('div','insp-actions'),reset=el('button','btn','Reset view'),save=el('button','btn','Save PNG'),close=el('button','btn','Close');
   save.id='pathTraceSave';
-  save.type=close.type='button';save.disabled=true;
+  reset.type=save.type=close.type='button';reset.disabled=save.disabled=true;
   const controller=new AbortController();let session=null;
   const onStatus=(text,error=false)=>{
     if(controller.signal.aborted)return;
     status.textContent=text;status.classList.toggle('error',error);
-    if(error){save.disabled=true;controls.inert=true;}
+    if(error){reset.disabled=save.disabled=true;controls.inert=true;}
   };
   dialog.addEventListener('keydown',e=>e.stopPropagation());
   close.onclick=()=>dialog.close();
@@ -3559,7 +3559,8 @@ async function pathTraceStill(){
     }catch(error){onStatus(error.message,true);}
     finally{if(!controller.signal.aborted&&!status.classList.contains('error'))save.disabled=false;}
   };
-  actions.append(save,close);dialog.append(title,image,controls,status,actions);document.body.append(dialog);dialog.showModal();
+  reset.onclick=()=>session.resetView();
+  actions.append(reset,save,close);dialog.append(title,image,controls,status,actions);document.body.append(dialog);dialog.showModal();
   try{
     draw(elapsed,0);
     const traceRenderers=[...sharedRenderers].filter(id=>engines.get(id)?.mode==='simcloner'&&
@@ -3573,11 +3574,13 @@ async function pathTraceStill(){
     const {openPathTraceStill}=await import('./pathtrace.js');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,
+      onInvalidate:()=>{if(!controller.signal.aborted){save.disabled=true;delete dialog.dataset.ready;}},
       onReady:()=>{if(!controller.signal.aborted){save.disabled=false;dialog.dataset.ready='true';}}});
     if(controller.signal.aborted){session.dispose();return;}
-    session.canvas.setAttribute('aria-label','Path-traced meshes and ground; overlays, post FX and motion blur excluded');image.append(session.canvas);
+    reset.disabled=false;
+    session.canvas.setAttribute('aria-label','Still preview: drag to orbit, Shift-drag to pan, scroll to zoom, arrow keys to pan');image.append(session.canvas);
     controls.append(ui.field('Samples',ui.chips({options:[[16,'16'],[64,'64'],[256,'256']],value:64,onChange:v=>session.samples(+v)})));
-    const lens=el('div');let dof=settings.performance?.lensEffects===false?0:settings.camera.dof,focus=settings.camera.focus;
+    const lens=el('div');let dof=settings.performance?.dof===false?0:settings.camera.dof,focus=settings.camera.focus;
     for(const [label,value,set] of [['Depth of field',dof,v=>{dof=v;}],['Focus',focus,v=>{focus=v;}]]){
       const input=el('input');Object.assign(input,{type:'range',min:0,max:100,step:1,value});
       input.setAttribute('aria-label',label);
@@ -3741,9 +3744,9 @@ function renderSceneSettings(root){
   const output=group('Output'),sizes=OUTPUT_SIZES.map(h=>[h,h===2160?'4K':`${h}p`]),video={...exportPrefs,...settings.video};
   field(output,'Live resolution',settings.resolution??preferredResolution,sizes,setSceneResolution);
   output.append(el('p','insp-note','Sets the size of the preview, snapshots, recordings and detached output.'));
-  const trace=el('button','btn','Path trace still');trace.type='button';
+  const trace=el('button','btn scene-render-still','Render still');trace.type='button';
   trace.title='Experimental mesh-only still with lens depth of field. Uses the scene camera and first mesh light; excludes 2D layers, particles, masks/blends, post FX, haze and motion blur.';
-  trace.onclick=()=>pathTraceStill().catch(error=>message(error.message,true));output.append(trace);
+  trace.onclick=()=>pathTraceStill().catch(error=>message(error.message,true));
   const videoField=(label,key,choices)=>field(output,label,video[key],choices,v=>{
     const next={...video,[key]:v};
     if(!editScene('video',next,'Updated video export defaults'))return false;
@@ -3752,6 +3755,7 @@ function renderSceneSettings(root){
   videoField('Video export size','height',sizes.slice(1));
   videoField('Video frame rate','fps',[[30,'30 fps'],[60,'60 fps']]);
   videoField('Video quality','quality',VIDEO_QUALITIES.map(k=>[k,k[0].toUpperCase()+k.slice(1)]));
+  output.append(trace);
   const perf=group('Performance'),performance={...SCENE_PERFORMANCE,...settings.performance};
   const tuning=(label,key,value,choices,parse=v=>v)=>field(perf,label,value,choices,v=>{
     const next={...state.settings?.performance,[key]:parse(v)};
@@ -3759,7 +3763,14 @@ function renderSceneSettings(root){
   });
   tuning('Live frame-rate cap','fps',performance.fps,LIVE_FRAME_RATES.map(fps=>[fps,`${fps} fps`]));
   tuning('WebGPU simulation quality','simulation',performance.simulation,SIM_QUALITIES);
-  tuning('3D lens effects','lensEffects',String(performance.lensEffects),[['true','Use camera settings'],['false','Skip depth of field and motion blur']],v=>v==='true');
+  const lensToggles=el('div','chips');lensToggles.setAttribute('role','group');lensToggles.setAttribute('aria-label','3D lens effects');
+  for(const [key,label] of [['dof','DoF'],['motionBlur','Motion blur']]){
+    const button=el('button','mbtn',label),on=performance[key];button.type='button';
+    button.dataset.property='scenePerformance:'+key;button.classList.toggle('on',on);button.setAttribute('aria-pressed',String(on));
+    button.onclick=()=>editScene('performance',{...state.settings?.performance,[key]:!on},`Scene performance: ${label}`);
+    lensToggles.append(button);
+  }
+  perf.append(ui.field('3D lens effects',lensToggles));
   perf.append(el('p','insp-note','Lower simulation quality to reduce GPU work across emitters. Quality and lens overrides also apply to video exports; the live frame-rate cap does not.'));
   const composition=group('2D composition');
   field(composition,'Canvas background',settings.background??SCENE_DEFAULTS.background,'color',v=>editScene('background',v,'Changed canvas background'));
