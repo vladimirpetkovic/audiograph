@@ -93,16 +93,25 @@ export const PRESETS={
   'Pop art':{pattern:'grid',pieces:4,react:'beat',every:'1',shuffle:25,scale:25,move:0,rotate:0,glide:300,recolor:90,recolorOn:'all',colors:'hues',gap:0,lines:6,lineColor:'#ffffff',recut:0},
   'Noir':{pattern:'triangles',pieces:16,react:'beat',every:'2',shuffle:40,scale:30,move:20,rotate:20,glide:350,recolor:70,recolorOn:'hits',colors:'mono',gap:0,lines:1.5,lineColor:'#ffffff',recut:0}
 };
-export function createState(){return {key:'',cells:[],perm:[],beat:null,count:0,armed:true,step:-1,hits:0,flip:0,seed:0,rnd:rng(1)};}
+export function createState(){return {key:'',cells:[],perm:[],beat:null,count:0,armed:true,transientArmed:true,average:null,react:null,step:-1,hits:0,flip:0,seed:0,rnd:rng(1)};}
 
 // One frame: st is per-node state, p the node's props, sig {bands,beat}; returns how hard it hit (0..1) for the node's meter.
 export function render(ctx,src,st,p,sig,time,dt,W,H){
   const b=sig.bands||{},th=p.threshold/100;
-  // When does it move? Beats (every N), a band crossing the threshold, or a steady rate.
+  if(st.react!==p.react){st.react=p.react;st.average=null;st.armed=true;st.transientArmed=true;}
+  // Band hits include fresh transients above a sustained music bed, not just crossings from silence.
   let hit=false;const newBeat=st.beat!==null&&sig.beat!==st.beat;st.beat=sig.beat;
   if(p.react==='beat'){if(newBeat&&++st.count%(+p.every||1)===0)hit=true;}
   else if(p.react==='tempo'){const s=Math.floor(time*p.rate);if(s!==st.step){if(st.step>=0)hit=true;st.step=s;}}
-  else{const lv=p.react==='bass'?b.bass:p.react==='high'?Math.min(1,(b.high||0)*1.6):b.full,on=(lv||0)>th;if(on&&st.armed)hit=true;if(on)st.armed=false;else if((lv||0)<th*.8)st.armed=true;}
+  else{
+    const level=(p.react==='bass'?b.bass:p.react==='high'?Math.min(1,(b.high||0)*1.6):b.full)||0,
+      average=st.average,margin=Math.max(.01,(1-(average??level))*.08),on=level>th,
+      transient=average!==null&&level>average+margin&&st.transientArmed;
+    if(on&&(st.armed||transient)){hit=true;st.transientArmed=false;}
+    if(on)st.armed=false;else if(level<=th*.8)st.armed=true;
+    if(average!==null&&level<average-margin*.5)st.transientArmed=true;
+    st.average=average===null?level:lerp(average,level,1-Math.exp(-dt*3));
+  }
   if(hit&&p.recut>0&&++st.hits%p.recut===0){st.flip=(st.flip+1+Math.floor(st.rnd()*3))%4;st.seed++;st.key='';}
   const key=[p.pattern,p.pieces,p.seed,W,H,st.flip,st.seed].join();
   if(st.key!==key){
