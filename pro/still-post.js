@@ -72,6 +72,7 @@ export async function createStillPost(steps,{signal,time,audio,histories=new Map
               trails.set(index,{cv,ctx:cv.getContext('2d'),tmp:null});
             }
             const trail=trails.get(index);trail.ctx.clearRect(0,0,scratch.width,scratch.height);
+            trail.cv._agSub=0; // Freeze the native trail-decay phase as well as its pixels.
             trail.ctx.drawImage(history,0,0,scratch.width,scratch.height);w._layerTrails[index]=trail;
           }else delete w._layerTrails[index];
           const result=w.applyLayerFx(index,scratch,fx);

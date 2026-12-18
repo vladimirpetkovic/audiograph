@@ -186,7 +186,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
         {signal:controller.signal,time:0,audio:{},histories:new Map([['trail',history]])});
       try{
         const values=[];
-        for(let i=0;i<2;i++){
+        for(let i=0;i<12;i++){
           const ctx=canvas.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,32,32);
           post.paint(canvas);values.push([...ctx.getImageData(0,0,1,1).data]);
         }
@@ -194,7 +194,8 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       }finally{controller.abort();}
     });
     assert.ok(frozenHistory[0][0]>100,'Connected trails retain the frozen live effect history');
-    assert.deepEqual(frozenHistory[0],frozenHistory[1],'Progressive samples do not repeatedly accumulate or fade post-effect history');
+    for(const value of frozenHistory.slice(1))
+      assert.deepEqual(frozenHistory[0],value,'Progressive samples do not repeatedly accumulate or age post-effect history');
     const trailed=structuredClone(scene);trailed.settings.ground.enabled=false;
     trailed.layers[0].nodes.push(
       {id:'cameraTrails',type:'trails',x:200,y:0,props:{trails:90,feedback:0,smooth:0}},
