@@ -58,6 +58,11 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       const download=page.waitForEvent('download');await page.getByRole('button',{name:'Save PNG',exact:true}).click();
       const file=await download;return fs.readFileSync(await file.path());
     };
+    const pngCorner=bytes=>page.evaluate(async base64=>{
+      const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'})),
+        c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;
+      const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();return [...ctx.getImageData(0,0,1,1).data];
+    },bytes.toString('base64'));
     const edgeEnergy=()=>page.evaluate(()=>{
       const c=document.querySelector('#pathTraceDialog canvas'),data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
       let sum=0;
@@ -146,15 +151,11 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     const corner=await dialog.locator('canvas').evaluate(c=>[...c.getContext('2d').getImageData(0,0,1,1).data]);
     assert.ok(corner.slice(0,3).every(v=>v>245),'Connected grade affects the traced image, including its background');
     const gradedPng=await png();
-    const savedCorner=await page.evaluate(async base64=>{
-      const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'})),
-        c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;
-      const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();return [...ctx.getImageData(0,0,1,1).data];
-    },gradedPng.toString('base64'));
+    const savedCorner=await pngCorner(gradedPng);
     assert.deepEqual(savedCorner,corner,'PNG export includes the same connected post effect');
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     const postPlans=await page.evaluate(async p=>{
-      const {stillPostPlan}=await import('./still-post.js');
+      const {stillPostPlan}=await import('./still-post.js?v=trace-history-v1');
       const plan=s=>stillPostPlan(pro.validate(s).layers,new Set(['mesh','mesh2']));
       const connected=plan(p).steps.length;
       p.layers[0].nodes.find(n=>n.id==='grade').bypass=true;const bypassed=plan(p).steps.length;
@@ -177,7 +178,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       'Only connected effects after the complete scene merge are included');
     assert.match(branchError,/after merging the 3D scene/,'Branch-only effects report their unsupported scope');
     const frozenHistory=await page.evaluate(async()=>{
-      const {createStillPost}=await import('./still-post.js'),controller=new AbortController(),
+      const {createStillPost}=await import('./still-post.js?v=trace-history-v1'),controller=new AbortController(),
         history=document.createElement('canvas'),canvas=document.createElement('canvas');
       history.width=canvas.width=32;history.height=canvas.height=32;
       history.getContext('2d').fillStyle='#f00';history.getContext('2d').fillRect(0,0,32,32);
@@ -194,6 +195,42 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     });
     assert.ok(frozenHistory[0][0]>100,'Connected trails retain the frozen live effect history');
     assert.deepEqual(frozenHistory[0],frozenHistory[1],'Progressive samples do not repeatedly accumulate or fade post-effect history');
+    const trailed=structuredClone(scene);trailed.settings.ground.enabled=false;
+    trailed.layers[0].nodes.push(
+      {id:'cameraTrails',type:'trails',x:200,y:0,props:{trails:90,feedback:0,smooth:0}},
+      {id:'cameraGrade',type:'grade',x:400,y:0,props:{invert:100}});
+    trailed.layers[0].edges=[{from:'mesh',out:'shape',to:'cameraTrails',input:'image'},
+      {from:'cameraTrails',out:'image',to:'cameraGrade',input:'image'},
+      {from:'cameraGrade',out:'image',to:'out',input:'image'}];
+    await page.evaluate(p=>{
+      pro.importProject(p);pro.draw();
+      const histories=Object.values(pro.engine('mesh').w._layerTrails);
+      if(!histories.length)throw Error('Trail regression requires live history');
+      for(const {cv,ctx} of histories){ctx.fillStyle='#ff0000';ctx.fillRect(0,0,cv.width,cv.height);}
+    },trailed);
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    await dialog.locator('button[data-value="16"]').click();await settled();
+    const trailCorner=()=>canvas.evaluate(c=>[...c.getContext('2d').getImageData(0,0,1,1).data].slice(0,3));
+    const originalTrail=await trailCorner();
+    assert.ok(originalTrail[0]<50&&originalTrail[1]>200&&originalTrail[2]>200,
+      'Original camera retains captured trails and applies the connected grade after them');
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+90,y+45,{steps:5});
+    await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent==='Camera preview');
+    assert.ok((await trailCorner()).every(v=>v>245),
+      'Moving camera drops the old screen-space trails while keeping connected grading in the real-time preview');
+    await page.mouse.up();await ready();await settled();
+    assert.ok((await trailCorner()).every(v=>v>245),'New camera render does not resurrect frozen trails');
+    await dialog.getByRole('button',{name:'Reset view',exact:true}).click();await ready();await settled();
+    assert.deepEqual(await trailCorner(),originalTrail,'Returning to the original camera restores its matching history');
+    await dialog.getByLabel('Depth of field',{exact:true}).fill('100');await ready();await settled();
+    assert.ok((await trailCorner()).every(v=>v>245),'Changing lens optics does not overlay old sharp trail history');
+    await dialog.getByLabel('Depth of field',{exact:true}).fill('0');await ready();await settled();
+    assert.deepEqual(await trailCorner(),originalTrail,'Restoring the original optics recovers matching history');
+    await canvas.click({position:{x:box.width/2,y:box.height/2}});await ready();await settled();
+    assert.ok((await trailCorner()).every(v=>v>245),'Click-to-focus also invalidates history captured at a different focus distance');
+    assert.deepEqual((await pngCorner(await png())).slice(0,3),await trailCorner(),
+      'Saved PNG includes current post effects without old-view trails');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     await page.evaluate(p=>pro.importProject(p),scene);
     await page.evaluate(()=>{pro.setProperty('mesh','mode','model');pro.select('mesh');});
     await page.locator('#emitterMedia').setInputFiles(fixture.glb({singleSided:true}));
@@ -303,7 +340,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.deepEqual(await particleState(),frozenParticles,'Rendering does not advance or rewrite the particle simulation');
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),particleProject,'Particle rendering leaves the saved project unchanged');
     const largeScene=await page.evaluate(async()=>{
-      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-interactive-v1'),count=62501,
+      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-history-v1'),count=62501,
         positions=new Float32Array(count*3),radii=new Float32Array(count).fill(.006),colors=new Float32Array(count*3).fill(1);
       for(let i=0;i<count;i++){
         positions[i*3]=(i%40-19.5)*.03;
@@ -331,6 +368,6 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.deepEqual(consoleErrors,[],'Both traced and real-time renderers compile without console errors');
     const external=requests.slice(requestStart).filter(url=>!url.startsWith(new URL(pageUrl).origin+'/')&&!url.startsWith('blob:')&&!url.startsWith('data:'));
     assert.deepEqual(external,[],'Tracing makes no external network requests');
-    console.log('PASS: direct object-bounded focus, real-time drag/wheel/key preview, render on release, post FX, particles, DoF, PNG, PBR, cancellation, playback');
+    console.log('PASS: camera-aware post history in preview, trace and PNG, reset and optics, direct focus, real-time camera, particles, DoF, PBR, cancellation, playback');
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

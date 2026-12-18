@@ -47,7 +47,7 @@ export async function createStillPost(steps,{signal,time,audio,histories=new Map
       await engine.ready;signal.throwIfAborted();
       if(error||engine.status!=='ready')throw error||Error('Still post effects could not start');
     }
-    return {dispose,paint:canvas=>{
+    return {dispose,paint:(canvas,{historyValid=true}={})=>{
       if(closed)throw Error('Still post effects are closed');
       if(scratch.width!==canvas.width||scratch.height!==canvas.height){scratch.width=canvas.width;scratch.height=canvas.height;}
       const output=canvas.getContext('2d');
@@ -64,7 +64,8 @@ export async function createStillPost(steps,{signal,time,audio,histories=new Map
           const w=engine.w,fx=w.pfxNorm({...fxSettings(type,p),enabled:true});
           w.__agFractureDrive={bass:audio.bands?.bass??0,beat:audio.pulse??0};
           if(w._pfxLayerPipe?._fracLayers)w._pfxLayerPipe._fracLayers.delete(index);
-          const history=histories.get(id);
+          // Captured trails are screen-space pixels, valid only for their original view and lens.
+          const history=historyValid?histories.get(id):null;
           if(history){
             if(!trails.has(index)){
               const cv=document.createElement('canvas');cv.width=scratch.width;cv.height=scratch.height;

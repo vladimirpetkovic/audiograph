@@ -252,14 +252,19 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     tracer.frameBudget=131072;tracer.adaptiveFrameBudget=false;tracer.renderDelay=0;tracer.fadeDuration=0;tracer.minSamples=0;
     tracer.addEventListener('progress',e=>{if(!closed&&!interacting&&e.stage!=='rendering')onStatus(e.stage==='compiling'?'Compiling shaders...':'Building scene...');});
     await tracer.setScene(model.scene,model.camera);signal.throwIfAborted();initializing=false;
+    const viewState=()=>[...model.camera.matrixWorld.elements,...model.camera.projectionMatrix.elements,
+      model.camera.focusDistance,model.camera.bokehSize],capturedView=viewState();
+    const present=()=>{
+      ctx.drawImage(gpuCanvas,0,0);
+      if(postprocess)postprocess(canvas,{historyValid:viewState().every((value,i)=>Math.abs(value-capturedView[i])<1e-8)});
+    };
     const tick=()=>{
       raf=0;
       if(closed||interacting)return;
       try{
         tracer.renderSample();
         if(!tracer.compiling){
-          ctx.drawImage(gpuCanvas,0,0);
-          if(postprocess)postprocess(canvas);
+          present();
         }
         if(!tracer.compiling&&!reading&&performance.now()-lastRead>500){
           reading=true;lastRead=performance.now();const generation=revision;
@@ -300,7 +305,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
           fastQueued=false;
           await renderer.renderAsync(model.scene,model.camera);
           if(closed)return;
-          ctx.drawImage(gpuCanvas,0,0);if(postprocess)postprocess(canvas);
+          present();
           onStatus('Camera preview');
         }
       })().catch(fail).finally(()=>{fast=null;});

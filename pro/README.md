@@ -24,7 +24,10 @@ LUTs and Shader nodes are applied after tracing and included in the PNG.
 Put the effects after the scene's Merge;
 different effect stacks on separate object branches or 3D layers are reported
 instead of being applied to the wrong objects. Trails reuse frozen live history
-without accumulating again for each traced sample. Disconnected and bypassed
+without accumulating again for each traced sample. Captured screen-space trails
+are used only with their original camera and lens; moving the camera or changing
+focus or depth of field recomputes effects without the old overlay. Restoring
+the original view and lens restores its matching history. Disconnected and bypassed
 effects are excluded.
 
 Particles use their current GPU positions, size, palette and emissive brightness,

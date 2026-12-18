@@ -3573,7 +3573,7 @@ async function pathTraceStill(){
     const candidates=new Set([...sharedRenderers].filter(id=>{
       const e=engines.get(id);return e?.mode==='simcloner'||e?.mode==='simparticles'&&e.w?.__agParticles3d;
     }));
-    const {stillPostPlan,createStillPost}=await import('./still-post.js');
+    const {stillPostPlan,createStillPost}=await import('./still-post.js?v=trace-history-v1');
     const plan=stillPostPlan(state.layers,candidates,frameProperties),traceRenderers=[...plan.sources];
     if(!traceRenderers.length)throw Error('Add a Normal 3D Object, a solid Cloner, or 3D particles before path tracing');
     const snapshots=await Promise.all(traceRenderers.map(id=>{
@@ -3592,7 +3592,7 @@ async function pathTraceStill(){
     const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
       lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-interactive-v1');
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-history-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
