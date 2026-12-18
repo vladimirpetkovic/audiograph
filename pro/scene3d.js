@@ -1,5 +1,5 @@
 import {installRigid,instanceCollider,instanceBoxBounds} from './rigid.js';
-import {rotatePoint,transformView} from './object-transform.js';
+import {rotatePoint,transformView,transformCloneGeometry} from './object-transform.js';
 
 export const DEPTH_WGSL=`
 fn encodeSceneDepth(z:f32)->vec4f{
@@ -156,6 +156,22 @@ export const MATERIAL_DEPTH=DEPTH_WGSL+`
 }
 `;
 export function patchScene(patch){
+  patch('@location(3) sd:f32};','@location(3) sd:f32,@location(4) along:f32};');
+  patch('o.pp=o.cp;o.sd=0.0;return o;','o.pp=o.cp;o.sd=0.0;o.along=0.0;return o;');
+  patch('o.cp=base;o.pp=mix(pa,pb,t);o.sd=sd;','o.cp=base;o.pp=mix(pa,pb,t);o.sd=sd;o.along=select(t,1.0-t,E.x>E.y)*dl/max(c.nk.z,0.000001);');
+  patch('let f=1.0-fi.sd*fi.sd;let k=f*f;',`let style=u32(c.rs3.w);
+    if(style==1u&&fract(fi.along/10.0)*10.0>6.0){discard;}
+    if(style==2u){let dot=fract(fi.along/5.0)*5.0-1.0;if(dot*dot+fi.sd*fi.sd>1.0){discard;}}
+    if(style==3u){let phase=fract(fi.along/16.0)*16.0;if(phase>6.0){let dot=phase-11.0;if(dot*dot+fi.sd*fi.sd>1.0){discard;}}}
+    if(style==4u&&fract(fi.along/16.0)*16.0>12.0){discard;}
+    let f=1.0-fi.sd*fi.sd;let k=f*f;`);
+  patch('function g3Mesh(shape,D){',`function g3Mesh(shape,D){
+    if(/^source\\d$/.test(shape)){
+      var source=window.__agCloneSources[+shape[6]],key=shape+'|'+D,cached=G.g3m[key];
+      if(cached)return cached;
+      var mesh=window.__agScene.cloneGeometry(G.dev,g3Mesh(source.shape,source.detail),source);
+      if(G.dev)G.g3m[key]=mesh;return mesh;
+    }`);
   patch('G3UF=1264','G3UF=1284');
   patch('fl:vec4f,rs3:vec4f};','fl:vec4f,rs3:vec4f,gcolor:vec4f,groundToObject:mat4x4f};');
   patch('return mix(vec3f(0.42,0.43,0.46),palAvg()*0.8,c.fl.x);','return mix(pow(c.gcolor.rgb,vec3f(2.2)),palAvg()*0.8,c.fl.x);');
@@ -163,6 +179,8 @@ export function patchScene(patch){
   patch('var ow=st.ow,oh=st.oh,asp=ow/oh,fovY=', 'bnd=window.__agScene.rigidBounds(bnd);window.__agScene.boundsRadius=bnd;var ow=st.ow,oh=st.oh,asp=ow/oh,fovY=');
   patch('st.ibuf=dev.createBuffer({size:st.cap*48,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC})',
     'st.ibuf=dev.createBuffer({size:st.cap*48,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST})');
+  patch('st.ebuf=dev.createBuffer({size:G3NET*8*16,usage:GPUBufferUsage.STORAGE})',
+    'st.ebuf=dev.createBuffer({size:G3NET*8*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC})');
   patch('if(nlk>0&&st.g3bgE&&n<=G3NET){var ce=', 'window.__agScene.rigid(st,enc,m,n,dev);\n    if(nlk>0&&st.g3bgE&&n<=G3NET){var ce=');
   patch('var fy=-hy*1.02+K(\'pG3FloorY\',0)/100*bnd;', 'var fy=window.__agScene.groundConfig?window.__agScene.groundConfig.height:-hy*1.02+K(\'pG3FloorY\',0)/100*bnd;if(window.__agScene.groundConfig){flA=window.__agScene.groundConfig.enabled&&(window.__agScene.groundConfig.visible||window.__agScene.groundConfig.shadowOnly)?0.35:0;}');
   patch('st.g3dist=dist;','st.g3dist=dist;window.__agScene.distance=dist;');
@@ -208,7 +226,7 @@ export function installScene(w){
   const destroySource=()=>{if(sourceState){sourceState.buffer.destroy();sourceState.uniform.destroy();sourceState=null;}source.getContext('webgpu')?.unconfigure();};
   const drawSource=(st,enc,mesh,n,P)=>{
     if(!wantSource||!placement||!n||!mesh.tris)return;
-    const count=Math.max(1,Math.round(st.cu[202])),key=[st.g3shape,mesh.tris,count,n,sourceFlow!=null].join('|'),
+    const count=Math.max(1,Math.round(st.cu[202])),key=[st.g3shape,mesh.tris,count,n,sourceFlow!=null,w.__agCloneSources?w.__agG3MeshVer:0].join('|'),
       faces=w.__agG3Meshes?.map(m=>m?.faces);
     if(!sourceState||sourceState.key!==key||faces?.some((f,i)=>f!==sourceState.faces?.[i])){
       destroySource();const data=nativeSamples(mesh.arr,count,sourceFlow!=null);
@@ -240,6 +258,14 @@ export function installScene(w){
     depthStencilAttachment:{view:targets.z.createView(),depthLoadOp:'clear',depthStoreOp:'discard',depthClearValue:1}});
   const api=w.__agScene={
     depth:depthOut,opaque:opaqueOut,source,sourceValid:false,sourceSerial:0,sourceEpoch:0,valid:false,
+    cloneGeometry(device,mesh,pose){
+      const arr=transformCloneGeometry(mesh.arr,pose),result={verts:mesh.verts,tris:mesh.tris,faces:mesh.faces,arr};
+      if(device){
+        result.buf=device.createBuffer({size:arr.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+        device.queue.writeBuffer(result.buf,0,arr);
+      }
+      return w.__agPbr.decorate(device,result,mesh.pbrUV,mesh.pbrGroups);
+    },
     start(on,emit=false,flow=null,collide=false,bounds=false){enabled=on;wantSource=emit;wantCollision=collide;wantBounds=bounds;sourceFlow=flow;api.valid=false;api.sourceValid=false;api.boundsRadius=0;nativeFrame=null;if(!collide){api.nativeCollider=null;api.collisionError=null;}if(!bounds){api.nativeBounds=null;api.boundsError=null;}layer=null;placement=null;polyVertices=[];surfaceVerts=[];surfaceFaces=[];api.surfaceMesh=null;api.matrix=null;},
     layerPlacement(ctx,sz,off,drawW,drawH,zoom,params,rotate,cover){
       if(!(enabled||wantSource||wantCollision||wantBounds))return;
@@ -313,12 +339,16 @@ export function installScene(w){
       const {st,mesh,n}=nativeFrame,u=st.cu.slice();
       if(!n||!mesh.tris)throw Error('The object has no visible mesh instances');
       if(u[53]!==0)throw Error('Path tracing requires solid rendering, not wire or edges');
-      const buffer=dev.createBuffer({size:n*48,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-      const encoder=dev.createCommandEncoder();encoder.copyBufferToBuffer(st.ibuf,0,buffer,0,n*48);dev.queue.submit([encoder.finish()]);
+      const linkCount=n<=3000&&st.g3bgE?Math.round(u[188])*n:0,
+        buffer=dev.createBuffer({size:n*48+linkCount*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      const encoder=dev.createCommandEncoder();encoder.copyBufferToBuffer(st.ibuf,0,buffer,0,n*48);
+      if(linkCount)encoder.copyBufferToBuffer(st.ebuf,0,buffer,n*48,linkCount*16);
+      dev.queue.submit([encoder.finish()]);
       try{
         await buffer.mapAsync(GPUMapMode.READ);
-        const instances=new Float32Array(buffer.getMappedRange()).slice();
-        return {arr:mesh.arr,uv:mesh.pbrUV,groups:mesh.pbrGroups,instances,u,map,palette:api.palette?.slice()};
+        const data=buffer.getMappedRange(),instances=new Float32Array(data,0,n*12).slice(),
+          links=linkCount?new Float32Array(data,n*48,linkCount*4).slice():null;
+        return {arr:mesh.arr,uv:mesh.pbrUV,groups:mesh.pbrGroups,instances,links,u,map,palette:api.palette?.slice()};
       }finally{buffer.destroy();}
     },
     stretchModel(model){

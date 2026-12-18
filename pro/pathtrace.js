@@ -10,10 +10,10 @@ export async function createTraceScene(snapshots,settings,width,height){
   const T=await load(),scene=new T.Scene(),resources=new Set();
   const own=r=>(resources.add(r),r);
   const dispose=()=>{for(const r of resources)r.dispose();resources.clear();};
-  let triangles=0,objects=0,particles=0,particleUnit;
+  let triangles=0,objects=0,particles=0,links=0,particleUnit,dotUnit;
   const subjects=[];
   try{
-    scene.background=new T.Color(settings.background);
+    scene.background=settings.traceTransparent?null:new T.Color(settings.background);
     for(const snapshot of snapshots){
       if(snapshot.kind==='particles'){
         const {positions,radii,colors}=snapshot,count=radii.length;
@@ -134,6 +134,76 @@ export async function createTraceScene(snapshots,settings,width,height){
           axes[0][2],axes[1][2],axes[2][2],origin[2],0,0,0,1);
         mesh.visibleToShadowRays=settings.lighting.shadows;scene.add(mesh);subjects.push(mesh);objects++;
       }
+      if(snapshot.links&&u[191]>0){
+        const positions=[],normals=[],colors=[],seen=new Set(),sides=6,
+          edgeColor=new T.Color(...u.slice(64,67)).convertSRGBToLinear(),
+          endpointColor=id=>{
+            if(!palette&&u[67]<1)throw Error('The link palette is not ready; render the scene before path tracing');
+            const index=Math.round(clamp(instances[id*12+10])*255)*4;
+            return (palette?new T.Color(palette[index]/255,palette[index+1]/255,palette[index+2]/255).convertSRGBToLinear():edgeColor.clone()).lerp(edgeColor,u[67]);
+          },
+          vertex=(p,n,c)=>{positions.push(p.x,p.y,p.z);normals.push(n.x,n.y,n.z);colors.push(c.r,c.g,c.b);};
+        for(let i=0;i<snapshot.links.length;i+=4){
+          const a=Math.min(snapshot.links[i],snapshot.links[i+1]),b=Math.max(snapshot.links[i],snapshot.links[i+1]),
+            weight=snapshot.links[i+2],key=a+':'+b;
+          if(weight<.002||seen.has(key))continue;
+          if(a>=instances.length/12||b>=instances.length/12)throw Error('A captured Cloner link has a missing endpoint');
+          seen.add(key);
+          // Links join instance centres, not source-object pivots or sound-growth anchors.
+          const pa=Array.from(instances.subarray(a*12,a*12+3)),pb=Array.from(instances.subarray(b*12,b*12+3)),
+            A=new T.Vector3(...map(pa)),B=new T.Vector3(...map(pb)),axis=B.clone().sub(A);
+          if(axis.lengthSq()<1e-12)continue;
+          const length=axis.length();axis.normalize();
+          const x=axis.clone().cross(new T.Vector3(Math.abs(axis.y)>.9?1:0,Math.abs(axis.y)>.9?0:1,0)).normalize(),
+            y=axis.clone().cross(x),mid=pa.map((v,k)=>(v+pb[k])/2),
+            depth=Math.abs(u[3]*mid[0]+u[7]*mid[1]+u[11]*mid[2]+u[15]),
+            scale=new T.Vector3(...map([mid[0]+1,mid[1],mid[2]])).distanceTo(new T.Vector3(...map(mid))),
+            radius=u[190]*depth/Math.hypot(u[1],u[5],u[9])*scale,
+            pulse=1-u[1257]+u[1257]*(.55+.9*Math.max(0,Math.min(1.4,(instances[a*12+3]+instances[b*12+3])*.5))),
+            brightness=weight*u[191]*pulse*2,ca=endpointColor(a).multiplyScalar(brightness),cb=endpointColor(b).multiplyScalar(brightness);
+          if(!(radius>0))continue;
+          const tube=(from,to)=>{
+            const P=A.clone().addScaledVector(axis,from),Q=A.clone().addScaledVector(axis,to),
+              pc=ca.clone().lerp(cb,from/length),qc=ca.clone().lerp(cb,to/length),back=axis.clone().negate();
+            for(let side=0;side<sides;side++){
+              const normal=t=>x.clone().multiplyScalar(Math.cos(t)).addScaledVector(y,Math.sin(t)),
+                n0=normal(side/sides*Math.PI*2),n1=normal((side+1)/sides*Math.PI*2),
+                a0=P.clone().addScaledVector(n0,radius),a1=P.clone().addScaledVector(n1,radius),
+                b0=Q.clone().addScaledVector(n0,radius),b1=Q.clone().addScaledVector(n1,radius);
+              vertex(a0,n0,pc);vertex(a1,n1,pc);vertex(b0,n0,qc);
+              vertex(a1,n1,pc);vertex(b1,n1,qc);vertex(b0,n0,qc);
+              vertex(P,back,pc);vertex(a1,back,pc);vertex(a0,back,pc);
+              vertex(Q,axis,qc);vertex(b0,axis,qc);vertex(b1,axis,qc);
+            }
+          },dot=distance=>{
+            dotUnit??=own(new T.OctahedronGeometry(1,1));
+            const position=dotUnit.getAttribute('position'),normal=dotUnit.getAttribute('normal'),
+              center=A.clone().addScaledVector(axis,distance),color=ca.clone().lerp(cb,distance/length);
+            for(let v=0;v<position.count;v++)vertex(
+              new T.Vector3().fromBufferAttribute(position,v).multiplyScalar(Math.min(radius,length/2)).add(center),
+              new T.Vector3().fromBufferAttribute(normal,v),color);
+          },style=Math.round(u[1263]);
+          if(!style)tube(0,length);
+          else{
+            const period=(style===1?10:style===2?5:16)*radius;
+            for(let start=0;start<length;start+=period){
+              if(style!==2)tube(start,Math.min(length,start+(style===4?12:6)*radius));
+              const center=start+(style===2?1:11)*radius;
+              if((style===2||style===3)&&center-radius<length)dot(Math.min(center,length));
+            }
+          }
+          links++;
+        }
+        if(positions.length){
+          const geometry=own(new T.BufferGeometry());
+          for(const [name,data] of [['position',positions],['normal',normals],['color',colors]])
+            geometry.setAttribute(name,new T.BufferAttribute(new Float32Array(data),3));
+          const material=own(new T.MeshPhysicalNodeMaterial({color:0x000000,roughness:1,specularIntensity:0,side:T.DoubleSide}));
+          material.emissiveNode=T.attribute('color','vec3');
+          const mesh=new T.Mesh(geometry,material);mesh.visibleToShadowRays=settings.lighting.shadows;
+          scene.add(mesh);subjects.push(mesh);triangles+=positions.length/9;
+        }
+      }
     }
     if(!objects)throw Error('No live 3D geometry to trace; use Normal objects, solid Cloners, or let 3D particles emit first');
     const ground=settings.ground;
@@ -199,7 +269,7 @@ export async function createTraceScene(snapshots,settings,width,height){
       return {minFocus:Math.max(.001,Math.floor((near-padding)*1000)/1000),
         maxFocus:Math.max(.002,Math.ceil((far+padding)*1000)/1000)};
     };
-    return {scene,camera,target,subjects,focusRange,objects,particles,triangles,dispose,setLens};
+    return {scene,camera,target,subjects,focusRange,objects,particles,links,triangles,dispose,setLens};
   }catch(error){dispose();throw error;}
 }
 
@@ -208,7 +278,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
   const T=await load();
   signal.throwIfAborted();
   const canvas=document.createElement('canvas'),gpuCanvas=document.createElement('canvas'),
-    renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:false,antialias:false});
+    renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:!!settings.traceTransparent,antialias:false});
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
   let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
     dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,disposing=null,
@@ -255,6 +325,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     const viewState=()=>[...model.camera.matrixWorld.elements,...model.camera.projectionMatrix.elements,
       model.camera.focusDistance,model.camera.bokehSize],capturedView=viewState();
     const present=()=>{
+      ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(gpuCanvas,0,0);
       if(postprocess)postprocess(canvas,{historyValid:viewState().every((value,i)=>Math.abs(value-capturedView[i])<1e-8)});
     };

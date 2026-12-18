@@ -52,7 +52,8 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     for(const key of ['opt:pSpSpeed','opt:pEmitScale','particleDepth','particleSpread','particleResponse','particleSurfaceFlow'])await emission.locator(`[data-property="${key}"]`).first().waitFor({state:'attached'});
     assert.equal(await emission.locator('input[data-property="opt:pEmitScale"]').inputValue(),'100','Wired emitter size defaults to a source match');
     await look.locator('[data-property="opt:pSpTrail"]').first().waitFor({state:'attached'});
-    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpTrail').max),'1000');
+    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpTrail').max),'10000');
+    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpLife').max),'600');
     await emission.getByRole('button',{name:'Ultra',exact:true,includeHidden:true}).waitFor({state:'attached'});
     const floorSection=inspector.locator('[data-group="Floor"]');
     assert.equal(await floorSection.count(),0,'The floor is a Scene setting, not a per-emitter control');
@@ -64,6 +65,9 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     const waitDimension=dimension=>page.waitForFunction(d=>Object.values(pro.engine('e')?.w?.agSim.stats().layers||{}).some(s=>s.dimensions===d&&s.emitted>100),dimension,{timeout:30000});
     await dimensions.getByRole('button',{name:'2D',exact:true}).click();
     await waitDimension(2);
+    await page.evaluate(()=>pro.setProperty('e','opts',{pSpTrail:10000,pSpLife:600}));
+    await page.waitForFunction(()=>pro.engine('e').w.getLayoutParams().pSpTrail===10000&&pro.engine('e').w.getLayoutParams().pSpLife===600);
+    await page.waitForFunction(()=>pro.pixels()>.001,null,{timeout:30000});
     assert.equal(await inspector.locator('[data-property="moveX"],[data-property="uniformScale"],[data-property="sceneCameraOpen"]').count(),0,'2D exposes the original view controls, not world transforms');
     assert.equal(await inspector.locator('[data-group="Sound"]').count(),1,'Sound remains in the particle inspector');
     assert.equal(await page.evaluate(()=>pro.engine('e').w.__agParticles3d),null,'2D does not flatten the 3D backend');
@@ -73,6 +77,8 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     }),/available.*3D particle simulation/,'Snapshots reject flat simulations clearly');
     const flatSaved=await page.evaluate(()=>pro.getProject());
     assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.space,'2d');
+    assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.opts.pSpTrail,10000);
+    assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.opts.pSpLife,600);
     await dimensions.getByRole('button',{name:'3D',exact:true}).click();
     await waitDimension(3);
     await page.evaluate(()=>pro.undo());
@@ -130,6 +136,10 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
       .some(s=>s.dimensions===3&&s.trailSegments===n),count);
     await setTrails(100);await trailSegments(4);
     await setTrails(1000);await trailSegments(8);
+    await page.evaluate(()=>pro.setProperty('e','opts',{pSpTrail:10000,pSpLife:600}));
+    await trailSegments(8);
+    await page.waitForFunction(()=>pro.engine('e').w.getLayoutParams().pSpTrail===10000&&pro.engine('e').w.getLayoutParams().pSpLife===600);
+    assert.ok(active(await state()).some(p=>p[8]>8),'Expanded lifetime reaches live GPU births rather than the old eight-second limit');
     assert.ok(await page.evaluate(()=>pro.pixels())>.02,'Maximum trails render in 3D');
     await setTrails(0);await trailSegments(0);
     if(process.env.AUDIOGRAPH_PARTICLES3D_SCREENSHOT)await page.locator('#preview').screenshot({path:process.env.AUDIOGRAPH_PARTICLES3D_SCREENSHOT});

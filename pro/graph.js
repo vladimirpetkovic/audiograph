@@ -373,6 +373,7 @@ export const TYPES = {
     rotX:G('Rotation',C3('X',0,0,180,'pG3RndRX',5)),rotY:G('Rotation',C3('Y',0,0,180,'pG3RndRY',5)),rotZ:G('Rotation',C3('Z',0,0,180,'pG3RndRZ',5)),
     posX:G('Position',C3('X',0,0,300,'pG3RndPosX',5)),posY:G('Position',C3('Y',0,0,300,'pG3RndPosY',5)),posZ:G('Position',C3('Z',0,0,300,'pG3RndPosZ',5))}),
   links:C3D('Effectors','Links','Connect each clone to its nearest neighbours with glowing lines: how many, how far, how thick, how bright and how much they pulse. Their colour is Material › Edges.',{
+    style:C3P('Line style','solid',LINE_STYLES,'g3LinkStyle'),
     links:C3('Links per clone',3,0,8,'pG3Links'),distance:C3('Distance',150,20,400,'pG3LinkDist',5),
     width:C3('Width',1.2,.2,8,'pG3LinkW',.1),glow:C3('Glow',80,0,200,'pG3LinkA',5),pulse:C3('Sound pulse',100,0,100,'pG3LinkPulse',5)}),
   material:C3D('Look','Material','Surface of the clones: shading, gloss, metal, glow and colour.',{
@@ -622,7 +623,8 @@ const CLONE_SHAPES=new Set(PRIMITIVES.map(p=>p[0]));
 let textMesher=null;export const setTextMesher=fn=>{textMesher=fn;};
 export const textMesh=p=>textMesher?.(p.words??'SOUND',p.font3d??'Impact',p.depth??30)||null;
 export function objectOf(p,modelMesh){
-  const prim={shape:p.mode,size:p.size,detail:p.detail,stretchX:p.stretchX,stretchY:p.stretchY,stretchZ:p.stretchZ,prim:true};
+  const prim={shape:p.mode,size:p.size,detail:p.detail,stretchX:p.stretchX,stretchY:p.stretchY,stretchZ:p.stretchZ,prim:true,
+    position:['X','Y','Z'].map(a=>p['move'+a]||0),rotation:[p.tilt||0,p.turn||0,-(p.rotation||0)]};
   if(p.mode==='model')return {...prim,prim:false,mesh:withMaterials(modelMesh,p.modelMaterials!=='palette')||'knot'};
   if(p.mode==='text3d')return {...prim,prim:false,mesh:textMesh(p)?.norm||'knot'};
   if(CLONE_SHAPES.has(p.mode))return prim;

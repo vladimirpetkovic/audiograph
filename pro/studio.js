@@ -18,6 +18,7 @@ import {controlTarget,controlId,controlValue,driftControls} from './knob-auto.js
 import {needsWarp,warpInto} from './warp.js';
 import {glassInto} from './glass.js';
 import {putAsset,getAsset,pruneAssets,zip,unzip,isZip} from './media-store.js';
+import {loadUserTemplates,putUserTemplate,deleteUserTemplate} from './template-store.js';
 import {colorAdjustInto,lutInto,parseCube,encodeLut} from './color-grade.js';
 import {shaderInto,checkShader,dropShaderState,releaseShaders,parseKnobs,knobDefault,knobValues,MELT,TUNNEL,WARP_TUNNEL,RGB_SPLIT,SHADER_EXAMPLES} from './shaderfx.js';
 import {cleanView,spinProps,WATER_HEIGHT,midiKnob,COMP_KEYS,MODE_GROUPS} from './graph.js';
@@ -71,21 +72,24 @@ function meshEmitter(g,edge){
   }
   return false;
 }
-// Cloner: the wired objects become the original cloner's shape list; primitives by name, OBJ / knot as meshes.
+// Cloner inputs keep their local pose; a standalone Object applies its pose to the whole job.
 const PRIM_DEFAULT={shape:'sphere',size:60,detail:4,stretchX:100,stretchY:100,stretchZ:100,prim:true};
 const CLONER_KEYS=Object.keys(TYPES.cloner.props).filter(k=>k==='layout'||TYPES.cloner.props[k].group==='Scale'||TYPES.cloner.props[k].key?.startsWith('pG3'));
 // A 3D Object drawn Normal is a Cloner of one: itself at the centre, framed with some room around it.
 const SINGLE={...defaults('cloner'),countX:1,countY:1,countZ:1};
 function cloneObjects(objs,p,shape){
   if(!objs.length)objs.push(PRIM_DEFAULT);
-  const names=[],meshes=[];
+  const names=[],meshes=[],single=p===SINGLE;
   for(const o of objs){if(o.prim&&o.shape!=='knot')names.push(o.shape);else{names.push('mesh'+meshes.length);meshes.push(o.prim?'knot':o.mesh);}}
   const first=(p===SINGLE?objs[0]:objs.find(o=>o.prim))||PRIM_DEFAULT,mods=shape.mods;
-  // Cloner Scale multiplies the object's own size and stretch: uniform, then per axis.
+  shape.job.cloneSources=single?null:objs.map((o,i)=>({shape:names[i],detail:o.detail,
+    scale:['X','Y','Z'].map(a=>o.size/first.size*o['stretch'+a]/100),
+    position:(o.position||[0,0,0]).map(v=>v*100/first.size),rotation:o.rotation||[0,0,0]}));
+  // Keep the existing size-based layout spacing; source geometry is relative to that size.
   const k=(p.scale??100)/100;
-  Object.assign(mods,{pG3Size:first.size*k,pG3Detail:first.detail,pG3ObjX:first.stretchX*(p.scaleX??100)/100,pG3ObjY:first.stretchY*(p.scaleY??100)/100,pG3ObjZ:first.stretchZ*(p.scaleZ??100)/100});
+  Object.assign(mods,{pG3Size:first.size*k,pG3Detail:first.detail,pG3ObjX:(single?first.stretchX:100)*(p.scaleX??100)/100,pG3ObjY:(single?first.stretchY:100)*(p.scaleY??100)/100,pG3ObjZ:(single?first.stretchZ:100)*(p.scaleZ??100)/100});
   for(const [k,s] of Object.entries(TYPES.cloner.props))if(s.key?.startsWith('pG3'))mods[s.key]=p[k];
-  mods._sim={...mods._sim,g3Mode:p.layout,g3Shape:names.join(',')};
+  mods._sim={...mods._sim,g3Mode:p.layout,g3Shape:names.map((name,i)=>single?name:'source'+i).join(',')};
   shape.job.meshes=meshes;
 }
 // Physics nodes (Forces, Turbulence) only show the knobs for the simulation they are wired after.
@@ -1489,7 +1493,7 @@ function execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera){
         for(const k of ['a','b','c','d']){const v=input(n,k);if(v===undefined)continue;
           if(v?.job?.mode==='simparticles'&&v.mods?._sim?.pSpace==='3d')v.job.sharedScene=true;
           const img=asImage(v,n.id+k),source=g.nodes.find(m=>m.id===byInput.get(n.id+':'+k)?.from);
-          if(img)images.push({img,alpha:p[k],background:source?.type==='background'});}
+          if(img){frameImages.set(n.id+':'+k,{canvas:img,blend:blendOf.get(img)});images.push({img,alpha:p[k],background:source?.type==='background'});}}
         // A Merge with nothing arriving yet passes a transparent picture instead of failing the layer.
         compositeInputs(n.id,canvas,ctx,images,p.mode,blendOf);r.image=canvas;break;}
       case 'mask':{const src=asImage(need(n,'image','an image'),n.id+'i'),m=asImage(need(n,'mask','a mask image'),n.id+'m'),{canvas,ctx}=surface(n.id);
@@ -1768,7 +1772,7 @@ function dissolveDraw(dt){
 // Layers the engine cannot frame itself (2D, and pan/zoom of classic 3D) are moved and scaled as a picture.
 const layerView=new Map(),layerZoom=new Map(),layerBlend=new Map();
 const sharedViewLayers=new Set(),sharedRenderers=new Set();
-const frameProperties=new Map();
+const frameProperties=new Map(),frameImages=new Map();
 const hasSpatialView=g=>layerView.get(g.id)==='sim';
 function drawLayer(out,g,image){
   const v=g.view,zm=v?v.zm/(layerZoom.get(g.id)||1):1;if(!v||sharedViewLayers.has(g.id)||hasSpatialView(g)||(zm===1&&!v.px&&!v.py)){out.drawImage(image,0,0);return;}
@@ -1836,6 +1840,7 @@ function drawFrame(time,dt){
   sharedViewLayers.clear();
   sharedRenderers.clear();
   frameProperties.clear();
+  frameImages.clear();
   const pictures=[],nextColliders=new Map();
   const ground={...SCENE_GROUND,...state.settings?.ground};
   const collisionNeeded=state.layers.some(g=>(g.visible&&g.opacity>0||mapped&&mapLayers.has(g.id)||previewLayer===g)&&
@@ -1856,7 +1861,7 @@ function drawFrame(time,dt){
   for(const g of state.layers){
     // A hidden layer still renders when a mapping surface shows it on its own.
     const shown=g.visible&&g.opacity>0,forMap=mapped&&mapLayers.has(g.id);if(!shown&&!forMap&&previewLayer!==g)continue;
-    try{const image=execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera);if(image){if(layerReaders.has(g.id))keepLayer(g.id,image);pictures.push({g,image,shown,forMap});}}
+    try{const image=execute(g,time,dt,collisions,colliderIds,nextColliders,sceneCamera);if(image){frameImages.set(g.id,{canvas:image});if(layerReaders.has(g.id))keepLayer(g.id,image);pictures.push({g,image,shown,forMap});}}
     catch(error){renderErrors.push(error.message);}
   }
   if(sceneCamera&&ground.enabled&&ground.visible&&sharedViewLayers.size){
@@ -2595,6 +2600,7 @@ function renderSoundEffector(root,n){
 const objectGizmo={tool:null,drag:null},gizmoBounds=new WeakMap();
 function renderObjectTransforms(root,n){
   const body=fold(root,'Transforms'),T=TYPES[n.type],particles=n.type==='gpuParticles',cloner=n.type==='cloner'||particles;
+  body.classList.add('object-transforms');
   body.append(ui.field('Gizmo',ui.chips({options:[['off','Off'],['move','Move'],['rotate','Rotate'],['scale','Scale']],value:objectGizmo.tool||'off',property:'gizmo',
     onChange:v=>{objectGizmo.tool=v==='off'?null:v;renderProperties();renderOverlay();}})));
   for(const [title,keys] of [['Move',['moveX','moveY','moveZ']],['Rotate',cloner?['rotX','rotY','rotZ']:['tilt','turn','rotation']],['Scale',cloner?['scaleX','scaleY','scaleZ']:['stretchX','stretchY','stretchZ']]]){
@@ -3573,7 +3579,7 @@ async function pathTraceStill(){
     const candidates=new Set([...sharedRenderers].filter(id=>{
       const e=engines.get(id);return e?.mode==='simcloner'||e?.mode==='simparticles'&&e.w?.__agParticles3d;
     }));
-    const {stillPostPlan,createStillPost}=await import('./still-post.js?v=trace-history-v1');
+    const {stillPostPlan,createStillPost}=await import('./still-post.js?v=trace-composite-v1');
     const plan=stillPostPlan(state.layers,candidates,frameProperties),traceRenderers=[...plan.sources];
     if(!traceRenderers.length)throw Error('Add a Normal 3D Object, a solid Cloner, or 3D particles before path tracing');
     const snapshots=await Promise.all(traceRenderers.map(id=>{
@@ -3588,11 +3594,21 @@ async function pathTraceStill(){
         history.getContext('2d').drawImage(source,0,0);histories.set(step.id,history);
       }
     }
-    post=await createStillPost(plan.steps,{signal:controller.signal,time:elapsed,audio:stillAudio,histories});
     const settings=clone({...SCENE_DEFAULTS,...state.settings,ground:{...SCENE_GROUND,...state.settings.ground},
       lighting:{...SCENE_LIGHTING,...state.settings.lighting}});
+    const images=new Map();
+    for(const key of plan.images){
+      const source=frameImages.get(key);if(!source)throw Error('A connected 2D element could not be captured');
+      const canvas=el('canvas'),layer=state.layers.find(g=>g.id===key);canvas.width=WIDTH;canvas.height=HEIGHT;
+      if(layer)drawLayer(canvas.getContext('2d'),layer,source.canvas);
+      else canvas.getContext('2d').drawImage(source.canvas,0,0,WIDTH,HEIGHT);
+      images.set(key,{...source,canvas,blend:layer?layerBlend.get(key):source.blend});
+    }
+    settings.traceTransparent=plan.flat;
+    post=await createStillPost(plan.steps,{signal:controller.signal,time:elapsed,audio:stillAudio,histories,
+      composition:plan.flat?plan.tree:null,images,background:settings.background});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-history-v1');
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-links-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
@@ -4008,8 +4024,11 @@ $('snap').onclick=()=>preview.toBlob(blob=>{if(!blob)return message('Snapshot fa
 $('fullscreen').onclick=toggleFullscreen;
 $('undo').onclick=undo;$('redo').onclick=redo;$('addLayer').onclick=addLayer;
 // User templates live in this browser; Save → Save as template adds one.
-const USER_KEY='audiograph-pro-user-templates';
-const userTemplates=()=>{try{return JSON.parse(localStorage.getItem(USER_KEY))||{};}catch{return {};}};
+let storedTemplates=Object.create(null),templateStorageError=null;
+const userTemplates=()=>storedTemplates;
+const templatesReady=loadUserTemplates().then(templates=>{storedTemplates=templates;fillTemplates();})
+  .catch(error=>{templateStorageError=error;message('Templates: '+error.message,true);});
+const ensureTemplates=async()=>{await templatesReady;if(templateStorageError)throw templateStorageError;};
 function fillTemplates(){
   const menu=$('templateMenu');menu.replaceChildren();
   for(const [label,names,pre] of [['User templates',Object.keys(userTemplates()),'user:'],['Audiograph presets',ORIGINAL_NAMES,'']]){
@@ -4022,14 +4041,17 @@ function fillTemplates(){
       grp.append(row);}
     menu.append(grp);}
 }
-function pickTemplate(v){
-  if(v.startsWith('user:')){const name=v.slice(5),p=userTemplates()[name];attempt(()=>{if(!p)throw Error('Template '+name+' is gone');importProject(clone(p),'Loaded '+name);});}
+async function pickTemplate(v){
+  if(v.startsWith('user:')){
+    try{await ensureTemplates();const name=v.slice(5),p=userTemplates()[name];if(!p)throw Error('Template '+name+' is gone');importProject(clone(p),'Loaded '+name);}
+    catch(error){message('Template: '+error.message,true);}
+  }
   else attempt(()=>loadTemplate(v));
 }
-function deleteTemplate(name){
+async function deleteTemplate(name){
   if(!confirm(`Delete the template “${name}”?`))return;
-  const all=userTemplates();delete all[name];
-  try{localStorage.setItem(USER_KEY,JSON.stringify(all));}catch(e){return message('Could not delete: '+e.message,true);}
+  try{await ensureTemplates();await deleteUserTemplate(name);delete storedTemplates[name];}
+  catch(error){return message('Could not delete: '+error.message,true);}
   fillTemplates();message(`Deleted template ${name}`);
 }
 // The menu is fixed to the viewport and opens up or down, whichever has more room between the top bar and the footer, so it always fits.
@@ -4045,17 +4067,23 @@ $('templates').onclick=()=>$('templateMenu').hidden?openTemplates():closeTemplat
 document.addEventListener('pointerdown',e=>{if(!$('templateMenu').hidden&&!e.target.closest('.tpl-dd'))closeTemplates();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('templateMenu').hidden)closeTemplates();});
 addEventListener('resize',()=>{if(!$('templateMenu').hidden)closeTemplates();});
-function saveTemplate(){
-  const all=userTemplates(),name=prompt('Template name',state.layers[0]?.name||'My template')?.trim();if(!name)return;
-  if(all[name]&&!confirm(`Replace the template “${name}”?`))return;
-  try{all[name]=validate(clone(state));localStorage.setItem(USER_KEY,JSON.stringify(all));}catch(error){return message('Template: '+error.message,true);}
-  fillTemplates();message(`Saved template ${name}`);
+async function saveTemplate(){
+  try{
+    await ensureTemplates();
+    const name=prompt('Template name',state.layers[0]?.name||'My template')?.trim();if(!name)return;
+    if(storedTemplates[name]&&!confirm(`Replace the template “${name}”?`))return;
+    const project=validate(clone(state));await putUserTemplate(name,project);storedTemplates[name]=project;
+    fillTemplates();message(`Saved template ${name}`);
+  }catch(error){message('Template: '+error.message,true);}
 }
-function removeTemplate(){
-  const all=userTemplates(),names=Object.keys(all).sort((a,b)=>a.localeCompare(b));if(!names.length)return message('No user templates yet');
-  const name=prompt('Remove which template?\n'+names.join('\n'),names[names.length-1])?.trim();if(!name)return;
-  if(!all[name])return message('No template called '+name,true);
-  delete all[name];localStorage.setItem(USER_KEY,JSON.stringify(all));fillTemplates();message(`Removed template ${name}`);
+async function removeTemplate(){
+  try{
+    await ensureTemplates();
+    const names=Object.keys(storedTemplates).sort((a,b)=>a.localeCompare(b));if(!names.length)return message('No user templates yet');
+    const name=prompt('Remove which template?\n'+names.join('\n'),names[names.length-1])?.trim();if(!name)return;
+    if(!storedTemplates[name])return message('No template called '+name,true);
+    await deleteUserTemplate(name);delete storedTemplates[name];fillTemplates();message(`Removed template ${name}`);
+  }catch(error){message('Could not remove template: '+error.message,true);}
 }
 $('reset').onclick=()=>attempt(()=>{
   // The sound stays: the playing file, mic or system audio is untouched, and the Audio nodes keep their settings.
@@ -4094,7 +4122,7 @@ async function openScene(file){
   }catch(error){message('Open: '+(error instanceof SyntaxError?'not an Audiograph scene':error.message),true);}
 }
 // Stored files nothing has used for 30 days are dropped (the open scene and user templates keep theirs).
-setTimeout(()=>{try{const keep=projectAssets(state);for(const t of Object.values(userTemplates()))try{for(const k of projectAssets(validate(t)))keep.add(k);}catch{}pruneAssets(keep).catch(()=>{});}catch{}},15000);
+setTimeout(async()=>{await templatesReady;if(templateStorageError)return;try{const keep=projectAssets(state);for(const t of Object.values(userTemplates()))try{for(const k of projectAssets(validate(t)))keep.add(k);}catch{}pruneAssets(keep).catch(()=>{});}catch{}},15000);
 $('save').onchange=()=>{const v=$('save').value;$('save').value='';({scene:saveScene,template:saveTemplate,remove:removeTemplate})[v]?.();};
 $('import').onchange=async()=>{await openScene($('import').files[0]);$('import').value='';};
 addEventListener('dragover',e=>{if([...e.dataTransfer.items].some(i=>i.kind==='file'))e.preventDefault();});

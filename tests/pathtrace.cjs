@@ -155,7 +155,7 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     assert.deepEqual(savedCorner,corner,'PNG export includes the same connected post effect');
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     const postPlans=await page.evaluate(async p=>{
-      const {stillPostPlan}=await import('./still-post.js?v=trace-history-v1');
+      const {stillPostPlan}=await import('./still-post.js?v=trace-composite-v1');
       const plan=s=>stillPostPlan(pro.validate(s).layers,new Set(['mesh','mesh2']));
       const connected=plan(p).steps.length;
       p.layers[0].nodes.find(n=>n.id==='grade').bypass=true;const bypassed=plan(p).steps.length;
@@ -177,8 +177,44 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       {connected:1,bypassed:0,disconnected:0,mergedSources:2,mergedSteps:1},
       'Only connected effects after the complete scene merge are included');
     assert.match(branchError,/after merging the 3D scene/,'Branch-only effects report their unsupported scope');
+    const hybrid=structuredClone(graded),hybridGraph=hybrid.layers[0];
+    hybrid.settings.ground.enabled=false;
+    hybridGraph.nodes.push({id:'flatBackground',type:'background',x:0,y:200,props:{fill:'flat',c1:'#102030'}},
+      {id:'flatMarker',type:'background',x:0,y:400,props:{fill:'flat',c1:'#ff0000'}},
+      {id:'placeMarker',type:'imageTransform',x:150,y:400,props:{scale:.2,x:-65,y:-65}},
+      {id:'hybridMerge',type:'merge',x:200,y:0,props:{}});
+    hybridGraph.edges=[{from:'flatBackground',out:'image',to:'hybridMerge',input:'d'},
+      {from:'mesh',out:'shape',to:'hybridMerge',input:'b'},
+      {from:'flatMarker',out:'image',to:'placeMarker',input:'image'},
+      {from:'placeMarker',out:'image',to:'hybridMerge',input:'c'},
+      {from:'hybridMerge',out:'image',to:'grade',input:'image'},{from:'grade',out:'image',to:'out',input:'image'}];
+    hybrid.layers.push({id:'flatLayer',name:'Flat overlay',visible:true,opacity:.5,blend:'multiply',nodes:[
+      {id:'layerMarker',type:'background',x:0,y:0,props:{fill:'flat',c1:'#00ff00'}},
+      {id:'placeLayerMarker',type:'imageTransform',x:150,y:0,props:{scale:.2,x:65,y:65}},
+      {id:'flatOut',type:'output',x:400,y:0,props:{}}],edges:[
+        {from:'layerMarker',out:'image',to:'placeLayerMarker',input:'image'},
+        {from:'placeLayerMarker',out:'image',to:'flatOut',input:'image'}]});
+    await page.evaluate(p=>pro.importProject(p),hybrid);
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    const flatPixels=()=>page.evaluate(()=>{
+      const c=document.querySelector('#pathTraceDialog canvas'),x=c.getContext('2d');
+      return [[1,1],[120,80],[800,450]].map(([a,b])=>[...x.getImageData(a,b,1,1).data].slice(0,3));
+    });
+    const checkFlat=async()=>{
+      const actual=await flatPixels(),expected=[[239,223,207],[0,255,255],[120,223,104]];
+      actual.forEach((color,i)=>color.forEach((value,k)=>assert.ok(Math.abs(value-expected[i][k])<=2,
+        `2D background, branch FX and layer blend survive tracing: ${JSON.stringify(actual)}`)));
+    };
+    await checkFlat();
+    const hybridBox=await dialog.locator('canvas').boundingBox(),hx=hybridBox.x+hybridBox.width/2,hy=hybridBox.y+hybridBox.height/2;
+    await page.mouse.move(hx,hy);await page.mouse.down();await page.mouse.move(hx+50,hy+20,{steps:5});
+    await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent==='Camera preview');
+    await checkFlat();await page.mouse.up();await ready();await checkFlat();
+    const hybridPng=await png();
+    assert.deepEqual((await pngCorner(hybridPng)).slice(0,3),(await flatPixels())[0],'The hybrid composition is included in PNG output');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     const frozenHistory=await page.evaluate(async()=>{
-      const {createStillPost}=await import('./still-post.js?v=trace-history-v1'),controller=new AbortController(),
+      const {createStillPost}=await import('./still-post.js?v=trace-composite-v1'),controller=new AbortController(),
         history=document.createElement('canvas'),canvas=document.createElement('canvas');
       history.width=canvas.width=32;history.height=canvas.height=32;
       history.getContext('2d').fillStyle='#f00';history.getContext('2d').fillRect(0,0,32,32);
@@ -249,6 +285,86 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT.replace('.png','-pbr.png')});
     assert.ok((await png()).length>10000,'Imported textured materials can be path traced');
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    const beforeCloner=await page.evaluate(async()=>{
+      const m=await pro.engine('mesh').w.__agScene.captureNative();
+      window.cloneMaterialFixture=m;
+      const p=pro.getProject(),g=p.layers[0],source=g.nodes.find(n=>n.id==='mesh');
+      source.props.rotation=90;source.props.stretchX=150;
+      g.nodes.push({id:'clone',type:'cloner',x:200,y:0,props:{countX:1,countY:1,countZ:1}});
+      g.edges=[{from:'mesh',out:'object',to:'clone',input:'object'},{from:'clone',out:'shape',to:'out',input:'image'}];
+      const original=pro.getProject();pro.importProject(p);return original;
+    });
+    await page.waitForFunction(()=>pro.engine('clone')?.w?.__agScene.boundsRadius>0,null,{timeout:45000});
+    const cloneMaterials=await page.evaluate(async()=>{
+      const base=window.cloneMaterialFixture,m=await pro.engine('clone').w.__agScene.captureNative();
+      let error=0;
+      for(let i=0;i<m.arr.length;i+=16){
+        error=Math.max(error,Math.abs(m.arr[i]-base.arr[i+1]),Math.abs(m.arr[i+1]+base.arr[i]*1.5),Math.abs(m.arr[i+2]-base.arr[i+2]));
+      }
+      return {error,sameUV:m.uv.length===base.uv.length&&m.uv.every((v,i)=>v===base.uv[i]),
+        sameMaterials:m.groups.length===base.groups.length&&m.groups.every((g,i)=>g.material===base.groups[i].material)};
+    });
+    assert.ok(cloneMaterials.error<1e-5&&cloneMaterials.sameUV&&cloneMaterials.sameMaterials,'Cloned imported meshes keep source transforms, UVs and authored materials');
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    assert.ok((await png()).length>10000,'A transformed PBR Cloner renders and exports through the same geometry bridge');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    await page.evaluate(()=>{
+      const p=pro.getProject(),g=p.layers[0];p.settings.ground.enabled=false;
+      Object.assign(g.nodes.find(n=>n.id==='mesh').props,{mode:'cube',rotation:0,stretchX:100,size:10});
+      Object.assign(g.nodes.find(n=>n.id==='clone').props,{countX:2,spacingX:600});
+      g.nodes.push({id:'links',type:'links',x:300,y:0,props:{links:1,distance:400,width:8,glow:200,pulse:0}},
+        {id:'material',type:'material',x:400,y:0,props:{surface:'custom',surfaceColor:'#000000',edges:'custom',edgeColor:'#00ff00'}});
+      g.edges=[{from:'mesh',out:'object',to:'clone',input:'object'},{from:'clone',out:'shape',to:'links',input:'shape'},
+        {from:'links',out:'shape',to:'material',input:'shape'},{from:'material',out:'shape',to:'out',input:'image'}];
+      pro.importProject(p);
+    });
+    await page.waitForFunction(()=>pro.engine('clone')?.w?.__agScene.boundsRadius>0,null,{timeout:45000});
+    const linkGeometry=await page.evaluate(async()=>{
+      const snapshot=await pro.engine('clone').w.__agScene.captureNative(),
+        {createTraceScene}=await import('./pathtrace.js?v=trace-links-v1'),
+        model=await createTraceScene([snapshot],pro.getProject().settings,960,540);
+      try{return {links:model.links,edges:snapshot.links?.length,triangles:model.triangles};}finally{model.dispose();}
+    });
+    assert.equal(linkGeometry.links,1,'Reciprocal GPU links become one world-space emissive tube, not a frozen overlay');
+    assert.equal(linkGeometry.edges,8,'Both GPU neighbour records are captured');
+    await page.evaluate(()=>pro.select('links'));
+    await page.locator('#properties [data-property="style"]').first().waitFor({state:'attached'});
+    const nativeLinks=()=>page.evaluate(()=>{
+      const c=pro.engine('clone').canvas,d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      let n=0;for(let i=0;i<d.length;i+=4)if(d[i+1]>80&&d[i+1]>d[i]*1.03&&d[i+1]>d[i+2]*1.1)n++;return n;
+    }),solidLinks=await nativeLinks();
+    assert.ok(solidLinks>50);
+    for(const [style,code] of [['dashed',1],['dotted',2],['dashdot',3],['long',4]]){
+      await page.evaluate(style=>{pro.setProperty('links','style',style);pro.draw();},style);
+      const styled=await page.evaluate(async()=>{
+        const snapshot=await pro.engine('clone').w.__agScene.captureNative(),
+          {createTraceScene}=await import('./pathtrace.js?v=trace-links-v1'),
+          model=await createTraceScene([snapshot],pro.getProject().settings,960,540);
+        try{return {style:snapshot.u[1263],links:model.links,triangles:model.triangles};}finally{model.dispose();}
+      });
+      assert.equal(styled.style,code);assert.equal(styled.links,1);
+      assert.ok(styled.triangles>linkGeometry.triangles,`${style} creates actual 3D dashes or dots`);
+      const count=await nativeLinks();
+      assert.ok(count>0&&count<solidLinks*.95,`${style} has visible gaps in the native viewport (${count}/${solidLinks})`);
+    }
+    await page.evaluate(()=>{pro.setProperty('links','style','dotted');pro.draw();});
+    await page.evaluate(()=>pro.pathTraceStill());await ready();
+    const greenLinks=()=>page.evaluate(()=>{
+      const c=document.querySelector('#pathTraceDialog canvas'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      let green=0;for(let i=0;i<d.length;i+=4)if(d[i+1]>80&&d[i+1]>d[i]*1.03&&d[i+1]>d[i+2]*1.1)green++;return green;
+    });
+    assert.ok(await greenLinks()>50,'Links appear in the initial traced image without captured Trails');
+    const linkBox=await dialog.locator('canvas').boundingBox(),lx=linkBox.x+linkBox.width/2,ly=linkBox.y+linkBox.height/2;
+    await page.mouse.move(lx,ly);await page.mouse.down();await page.mouse.move(lx+80,ly+35,{steps:5});
+    await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent==='Camera preview');
+    const previewLinks=await greenLinks();
+    if(process.env.AUDIOGRAPH_TRACE_SCREENSHOT)await dialog.screenshot({path:process.env.AUDIOGRAPH_TRACE_SCREENSHOT.replace('.png','-links-preview.png')});
+    assert.ok(previewLinks>50,`Links stay visible while the camera moves (${previewLinks} green pixels)`);
+    await page.mouse.up();await ready();
+    assert.ok(await greenLinks()>50,'Links survive the retrace after camera release');
+    assert.ok((await png()).length>2000,'Moved-camera links are included in PNG output');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    await page.evaluate(p=>pro.importProject(p),beforeCloner);
     await page.evaluate(()=>pro.setProperty('mesh','render','waveform'));
     await page.evaluate(()=>pro.pathTraceStill());
     await page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.classList.contains('error'));

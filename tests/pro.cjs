@@ -769,14 +769,18 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     const [sceneDownload]=await Promise.all([page.waitForEvent('download'),page.locator('#save').selectOption('scene')]);
     // Save as template: it appears under User templates and loads back.
     {page.once('dialog',d=>d.accept('My look'));await page.locator('#save').selectOption('template');
+     await page.locator('#templateMenu [data-value="user:My look"]').waitFor({state:'attached'});
      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)),['User templates','Audiograph presets'],'User templates group appears');
      const mine=await project();await page.evaluate(()=>pro.loadTemplate('Ink'));await page.locator('#templates').click();await page.locator('#templateMenu .tpl-row[data-value="user:My look"] .tpl-name').click();
      assert.deepEqual((await project()).layers.map(l=>l.nodes.length),mine.layers.map(l=>l.nodes.length),'A user template loads back');
      page.once('dialog',d=>d.accept('My look'));await page.locator('#save').selectOption('remove');
+     await page.locator('#templateMenu [data-value="user:My look"]').waitFor({state:'detached'});
      assert.ok(!(await page.evaluate(()=>!!document.querySelector('#templateMenu [data-value="user:My look"]'))),'A user template can be removed');
      page.once('dialog',d=>d.accept('Gone soon'));await page.locator('#save').selectOption('template');
+     await page.locator('#templateMenu [data-value="user:Gone soon"]').waitFor({state:'attached'});
      await page.locator('#templates').click();page.once('dialog',d=>d.accept());await page.locator('#templateMenu .tpl-row[data-value="user:Gone soon"] .tpl-x').click();
-     assert.ok(!(await page.evaluate(()=>!!document.querySelector('#templateMenu [data-value="user:Gone soon"]')||'Gone soon' in JSON.parse(localStorage.getItem('audiograph-pro-user-templates')||'{}'))),'The × deletes a user template');
+     await page.locator('#templateMenu [data-value="user:Gone soon"]').waitFor({state:'detached'});
+     assert.ok(await page.evaluate(async()=>{const {loadUserTemplates}=await import('./template-store.js');return !('Gone soon' in await loadUserTemplates());}),'The × deletes a user template');
      await page.keyboard.press('Escape');}
     await sceneDownload.path();const saved=await project();
     await page.evaluate(()=>pro.loadTemplate('Ink'));const ink=(await project()).layers.map(l=>l.name);await page.locator('#reset').click();

@@ -228,6 +228,7 @@ body.tour-loading,body.tour-loading *{cursor:progress!important}
 .insp-section>.chips+.chips,.insp-section>.prop-row+.prop-row,.insp-section>.knob-grid+.prop-row,.insp-section>.prop-row+.knob-grid{margin-top:8px}
 .chips+.knob-grid,.insp-section:has(>.chips)+.insp-section:has(>.knob-grid){margin-top:16px}
 .insp-section>.prop-row+.knob-grid{margin-top:16px}
+.object-transforms>.prop-row+.insp-section{margin-top:16px}
 .insp-note{font-size:.58rem;color:var(--tx3);line-height:1.55}
 .insp-section>*+.insp-note{margin-top:8px}
 .insp-actions{display:flex;flex-wrap:wrap;gap:6px}
