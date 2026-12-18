@@ -4111,9 +4111,8 @@ async function saveScene(){
 }
 async function openScene(file){
   try{if(!file)return;
-    if(file.size>2*1024**3)throw Error('Scene file limit is 2 GB');
     const bytes=new Uint8Array(await file.arrayBuffer());
-    if(!isZip(bytes)){if(bytes.length>1024*1024)throw Error('Scene file limit is 1 MB');importProject(JSON.parse(new TextDecoder().decode(bytes)),`Opened ${file.name}`);return;}
+    if(!isZip(bytes)){importProject(JSON.parse(new TextDecoder().decode(bytes)),`Opened ${file.name}`);return;}
     const files=await unzip(bytes),scene=files.get('scene.ag');if(!scene)throw Error('not an Audiograph scene');
     const index=JSON.parse(new TextDecoder().decode(files.get('media.json')||new Uint8Array([123,125])));let n=0;
     for(const [path,data] of files)if(path.startsWith('media/')){const key=path.slice(6),info=index[key]||{};await putAsset(new File([data],info.name||key,{type:info.type||''}));n++;}

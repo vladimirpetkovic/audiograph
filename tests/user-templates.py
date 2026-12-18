@@ -51,6 +51,39 @@ with sync_playwright() as p:
           const {loadUserTemplates}=await import('./template-store.js'),all=await loadUserTemplates();
           return all.Large.layers[0].nodes.filter(n=>n.type==='lut').every(n=>n.props.lutData.length===2100000)&&!!all.Legacy;
         }""")
+        page.evaluate("() => {window.largeSceneFixture=JSON.stringify(pro.getProject());window.showSaveFilePicker=undefined;}")
+        with page.expect_download() as downloading:
+            page.locator("#save").select_option("scene")
+        scene_file = downloading.value.path()
+        assert os.path.getsize(scene_file) > 6_000_000
+        page.locator("#templates").click()
+        legacy.locator(".tpl-name").click()
+        page.wait_for_function("() => pro.getProject().layers[0].nodes.length===2")
+        page.locator("#import").set_input_files(scene_file)
+        page.wait_for_function("() => /^(Opened |Open:)/.test(document.getElementById('status').textContent)")
+        assert page.evaluate("() => pro.getProject().layers[0].nodes.filter(n=>n.type==='lut').length") == 3, page.locator("#status").inner_text()
+        bundled = page.evaluate("""async() => {
+          const {zip}=await import('./media-store.js'),project=JSON.parse(window.largeSceneFixture);
+          project.layers[0].name='Large bundled scene';
+          const encoder=new TextEncoder(),file=new File([zip([{name:'scene.ag',data:encoder.encode(JSON.stringify(project))}])],'large.ag'),
+            transfer=new DataTransfer(),input=document.getElementById('import');
+          transfer.items.add(file);input.files=transfer.files;await input.onchange();
+          return {name:pro.getProject().layers[0].name,status:document.getElementById('status').textContent};
+        }""")
+        assert bundled["name"] == "Large bundled scene", bundled
+        reported = page.evaluate("""async() => {
+          const project=JSON.parse(window.largeSceneFixture);project.layers[0].name='No scene-size cap';
+          const file=new File([JSON.stringify(project)],'reported.ag'),transfer=new DataTransfer(),
+            input=document.getElementById('import'),size=Object.getOwnPropertyDescriptor(Blob.prototype,'size');
+          transfer.items.add(file);input.files=transfer.files;
+          Object.defineProperty(Blob.prototype,'size',{...size,get(){return this.name==='reported.ag'?2*1024**3+1:size.get.call(this);}});
+          try{await input.onchange();return {name:pro.getProject().layers[0].name,status:document.getElementById('status').textContent};}
+          finally{Object.defineProperty(Blob.prototype,'size',size);}
+        }""")
+        assert reported["name"] == "No scene-size cap", reported
+        page.locator("#import").set_input_files({"name": "invalid.ag", "mimeType": "application/json", "buffer": b"not JSON"})
+        page.wait_for_function("() => document.getElementById('status').textContent==='Open: not an Audiograph scene'")
+        assert page.evaluate("() => pro.getProject().layers[0].name") == "No scene-size cap"
         page.reload()
         page.wait_for_load_state("networkidle")
         large.wait_for(state="attached")
@@ -90,6 +123,6 @@ with sync_playwright() as p:
         }""")
         assert migration == {"failed": True, "kept": True}, migration
         assert not errors, errors
-        print("ok - Full localStorage migration, >6 MB template save/reload/replace/delete and interrupted-migration recovery")
+        print("ok - Full-quota templates, >6 MB scene save/open and bundles, no scene-size cap, invalid-file handling and migration recovery")
     finally:
         browser.close()
