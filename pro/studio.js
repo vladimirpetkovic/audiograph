@@ -36,7 +36,7 @@ import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
-import {SCENES,SCENE_FILES} from './scenes.js?v=scene-library-v1';
+import {SCENES,SCENE_FILES} from './scenes.js?v=magnet-v1';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';

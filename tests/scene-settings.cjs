@@ -262,7 +262,7 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     assert.equal(eternity.settings.lighting.ambientOcclusion,false,'Eternity restores its saved lighting settings');
     assert.deepEqual(sceneRequests,[],'Additional saved scenes and embedded HDRs are not downloaded at startup');
     const addedScenes=[['Aurora','aurora'],['Cubism','cubism'],['Nova','nova'],
-      ['Glitch Ripples','glitch-ripples'],['Spiral','spiral'],['Web','web']];
+      ['Glitch Ripples','glitch-ripples'],['Spiral','spiral'],['Magnet','magnet'],['Web','web']];
     for(const [name,file] of addedScenes){
       assert.ok(await page.evaluate(name=>pro.templates.includes(name),name),`${name} is offered as a built-in template`);
       const source=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes',file+'.ag'),'utf8'));
