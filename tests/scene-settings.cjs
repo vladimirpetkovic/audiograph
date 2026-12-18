@@ -22,8 +22,9 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
   let browser;await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
     browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',args:['--ignore-gpu-blocklist']});
-    const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+    const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[],sceneRequests=[];
     page.on('pageerror',e=>errors.push(e.message));
+    page.on('request',r=>{if(/\/scenes\/[^/]+\.ag(?:\?|$)/.test(r.url()))sceneRequests.push(r.url());});
     await page.goto((process.env.AUDIOGRAPH_PRO_URL||`http://127.0.0.1:${server.address().port}/pro/`)+'?demo');
     await page.waitForFunction(()=>window.pro);
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.camera.motion,'static','New scenes always have one scene camera');
@@ -252,6 +253,48 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
       .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
     assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
       .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Doppler uses the flat particle backend');
+    await page.evaluate(()=>pro.loadTemplate('Eternity'));
+    const eternity=await project(),eternityNodes=eternity.layers.flatMap(g=>g.nodes);
+    assert.equal(eternityNodes.filter(n=>n.type==='gpuParticles').length,2,'Updated Eternity includes both particle branches');
+    assert.ok(eternityNodes.some(n=>n.type==='trails')&&eternityNodes.some(n=>n.type==='merge'),
+      'Updated Eternity includes the supplied trails and merged composition');
+    assert.equal(eternity.settings.camera.zoom,8,'Eternity restores its saved camera settings');
+    assert.equal(eternity.settings.lighting.ambientOcclusion,false,'Eternity restores its saved lighting settings');
+    assert.deepEqual(sceneRequests,[],'Additional saved scenes and embedded HDRs are not downloaded at startup');
+    const addedScenes=[['Aurora','aurora'],['Cubism','cubism'],['Nova','nova'],
+      ['Glitch Ripples','glitch-ripples'],['Spiral','spiral'],['Web','web']];
+    for(const [name,file] of addedScenes){
+      assert.ok(await page.evaluate(name=>pro.templates.includes(name),name),`${name} is offered as a built-in template`);
+      const source=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes',file+'.ag'),'utf8'));
+      const loaded=await page.evaluate(async({name,source})=>{
+        const expected=pro.validate(source);
+        await pro.loadTemplate(name);
+        const actual=pro.getProject();
+        const normalize=layers=>{
+          const ids=new Map(layers.flatMap(g=>g.nodes).map((n,i)=>[n.id,'node'+i]));
+          return JSON.stringify(layers,(_,v)=>typeof v==='string'?(ids.get(v)??v):v);
+        };
+        return {layers:normalize(actual.layers)===normalize(expected.layers),
+          settings:JSON.stringify(actual.settings)===JSON.stringify(expected.settings)};
+      },{name,source});
+      assert.deepEqual(loaded,{layers:true,settings:true},`${name} loads the full scene, saved settings and required legacy migrations`);
+    }
+    await page.route('**/scenes/aurora.ag*',route=>route.fulfill({status:503,body:'Unavailable'}));
+    await page.locator('#templates').click();
+    await page.locator('#templateMenu').getByRole('button',{name:'Aurora',exact:true}).click();
+    await page.waitForFunction(()=>document.getElementById('status').textContent==='Template: Could not load Aurora: HTTP 503');
+    assert.equal((await project()).layers[0].name,'2D','Failed scene downloads leave the current project intact');
+    await page.unroute('**/scenes/aurora.ag*');
+    let releaseTemplate;
+    const heldTemplate=new Promise(resolve=>{releaseTemplate=resolve;});
+    await page.route('**/scenes/aurora.ag*',async route=>{await heldTemplate;await route.continue();});
+    const delayedRequest=page.waitForRequest('**/scenes/aurora.ag*');
+    await page.evaluate(()=>{window.delayedTemplate=pro.loadTemplate('Aurora');});
+    await delayedRequest;
+    await page.evaluate(()=>pro.loadTemplate('Eternity'));
+    releaseTemplate();await page.evaluate(()=>window.delayedTemplate);
+    assert.equal((await project()).settings.camera.zoom,8,'A delayed template does not overwrite a newer selection');
+    await page.unroute('**/scenes/aurora.ag*');
     const savedTemplate={format:'audiograph-pro',version:10,layers:[
       layer('Fit',[{...n('near','value',{value:1}),x:40,y:40},{...n('far','background',{fill:'flat',c1:'#000000'}),x:8500,y:7500}],
         [edge('far','image','FitOut','image')])

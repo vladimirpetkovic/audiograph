@@ -1,0 +1,698 @@
+{
+  "format": "audiograph-pro",
+  "version": 14,
+  "layers": [
+    {
+      "id": "b45b3495-56b8-4372-9cf4-135101013669",
+      "name": "Scene",
+      "visible": true,
+      "opacity": 1,
+      "blend": "source-over",
+      "nodes": [
+        {
+          "id": "25630e62-c530-4927-b38d-d03a1b9ea24d",
+          "type": "audioIn",
+          "x": 40,
+          "y": 136,
+          "props": {
+            "gain": 1,
+            "decay": 350
+          }
+        },
+        {
+          "id": "985562f5-0aa7-4523-8e0b-59cb16301226",
+          "type": "palette",
+          "x": 1864,
+          "y": 166,
+          "props": {
+            "mode": "toneramp",
+            "stops": [
+              {
+                "c": "#0a1028",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#3b5bdb",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#c2255c",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#ff922b",
+                "auto": false,
+                "a": 0.27
+              },
+              {
+                "c": "#ffe066",
+                "auto": false,
+                "a": 1
+              }
+            ],
+            "fade": 0,
+            "solid": "#dddde0",
+            "blend": "normal",
+            "mix": 1,
+            "opacity": 1
+          }
+        },
+        {
+          "id": "dbbfbd0f-e60e-486f-b6a0-fc6ee153f3b2",
+          "type": "output",
+          "x": 2776,
+          "y": 141,
+          "props": {}
+        },
+        {
+          "id": "2a002494-8838-4df5-9b44-328b9954c135",
+          "type": "cloner",
+          "x": 496,
+          "y": 87,
+          "props": {
+            "layout": "network",
+            "countX": 5,
+            "countY": 5,
+            "countZ": 5,
+            "spacingX": 150,
+            "spacingY": 150,
+            "spacingZ": 150,
+            "twist": 1,
+            "endScale": 85,
+            "cloneSpin": 0,
+            "scale": 100,
+            "scaleX": 5,
+            "scaleY": 5,
+            "scaleZ": 5,
+            "rotX": 0,
+            "rotY": 0,
+            "rotZ": 0,
+            "variety": 100,
+            "density": 350,
+            "height": 80,
+            "thick": 1,
+            "contrast": 75,
+            "sensitivity": 100,
+            "fade": 0,
+            "varyHeight": true,
+            "varyThick": false,
+            "rotation": 0,
+            "x": 0,
+            "y": 0,
+            "tilt": 0,
+            "turn": 0,
+            "pulse": false,
+            "drive": 0.7,
+            "intensity": 100,
+            "punch": 60,
+            "release": 220,
+            "dynamics": 50,
+            "opts": {},
+            "chips": {},
+            "look": {},
+            "maskBy": "luma",
+            "maskInvert": false,
+            "maskFeather": 0
+          }
+        },
+        {
+          "id": "339d5555-0bc0-4c1d-869e-d0ac9d4a85f2",
+          "type": "material",
+          "x": 952,
+          "y": 176,
+          "props": {
+            "display": "solid",
+            "shading": "smooth",
+            "opacity": 100,
+            "roughness": 35,
+            "metallic": 20,
+            "rim": 30,
+            "emission": 0,
+            "colorBy": "sound",
+            "surface": "palette",
+            "surfaceColor": "#4aa3ff",
+            "edges": "custom",
+            "edgeColor": "#ffffff"
+          }
+        },
+        {
+          "id": "2c8e74dd-0091-4b94-aa32-83825d615dc6",
+          "type": "randomEffector",
+          "x": 724,
+          "y": 176,
+          "props": {
+            "seed": 1,
+            "color": 30,
+            "size": 40,
+            "scaleX": 0,
+            "height": 0,
+            "scaleZ": 0,
+            "rotX": 95,
+            "rotY": 45,
+            "rotZ": 45,
+            "posX": 0,
+            "posY": 0,
+            "posZ": 0
+          },
+          "auto": [
+            "rotY"
+          ]
+        },
+        {
+          "id": "8c418a8c-1296-4fe5-a79a-e0d8fd75409b",
+          "type": "camera3d",
+          "x": 1636,
+          "y": 176,
+          "props": {
+            "turn": 0,
+            "orbit": 0,
+            "orbitSound": 0,
+            "tilt": 18,
+            "zoom": 157,
+            "focal": "28",
+            "dof": 30,
+            "focus": 50,
+            "blur": 0
+          },
+          "auto": [
+            "orbit"
+          ]
+        },
+        {
+          "id": "7da12651-ccca-4194-b908-eda6366d292b",
+          "type": "merge",
+          "x": 2092,
+          "y": 146,
+          "props": {
+            "mode": "source-over",
+            "a": 1,
+            "b": 1,
+            "c": 1,
+            "d": 1
+          }
+        },
+        {
+          "id": "83e378da-7777-45ba-8830-b846b035c9d6",
+          "type": "soundEffector",
+          "x": 1408,
+          "y": 40,
+          "props": {
+            "listen": "index",
+            "rotate": 360,
+            "grow": 20,
+            "spread": 0,
+            "delay": 0,
+            "moveX": 5,
+            "moveY": 5,
+            "moveZ": 5,
+            "scaleX": 40,
+            "scaleY": 40,
+            "scaleZ": 40
+          }
+        },
+        {
+          "id": "73740bcd-274b-445d-827a-eb9d4f9b623b",
+          "type": "tunnel",
+          "x": 2320,
+          "y": 166,
+          "props": {
+            "scale": 66,
+            "speed": 25,
+            "bass": 50,
+            "kick": 78,
+            "twist": -33,
+            "twistBeat": 0,
+            "key": 71
+          }
+        },
+        {
+          "id": "eec06c6a-ddde-44f4-a4bf-0da4ecc847f0",
+          "type": "feedback",
+          "x": 2548,
+          "y": 176,
+          "props": {
+            "decay": 0.85,
+            "zoom": 0.855,
+            "rotate": 1,
+            "hue": 0,
+            "smooth": 100
+          }
+        },
+        {
+          "id": "5914a00f-cbf2-429f-83d4-00f85fb38748",
+          "type": "spectrum",
+          "x": 268,
+          "y": 176,
+          "props": {
+            "gain": 40,
+            "eq32": 155,
+            "eq64": 100,
+            "eq125": 100,
+            "eq250": 100,
+            "eq500": 100,
+            "eq1k": 100,
+            "eq2k": 100,
+            "eq4k": 100,
+            "eq8k": 100,
+            "eq16k": 100
+          }
+        },
+        {
+          "id": "c25babf8-57e6-4603-8c30-fa02bd062c33",
+          "type": "water",
+          "x": 1180,
+          "y": 176,
+          "props": {
+            "amount": 96,
+            "drops": "beats",
+            "len": 40,
+            "speed": 60,
+            "rain": 30
+          }
+        },
+        {
+          "id": "550c464c-192e-4679-92e4-71a75870df8e",
+          "type": "waveform2d",
+          "x": 1565,
+          "y": 332,
+          "props": {
+            "mode": "growth",
+            "lineShape": "dotted",
+            "styleSize": 185,
+            "styleDensity": 100,
+            "styleAngle": 0,
+            "outline": false,
+            "outlineStyle": "solid",
+            "outlineOpacity": 60,
+            "outlineWeight": 2,
+            "outlineGap": 0,
+            "outlineCount": 1,
+            "outlineSpacing": 4,
+            "density": 540,
+            "height": 80,
+            "thick": 1,
+            "contrast": 75,
+            "sensitivity": 100,
+            "fade": 0,
+            "varyHeight": true,
+            "varyThick": false,
+            "scale": 100,
+            "rotation": 0,
+            "x": 0,
+            "y": 0,
+            "tilt": 0,
+            "turn": 0,
+            "pulse": false,
+            "drive": 0.7,
+            "intensity": 100,
+            "punch": 60,
+            "release": 220,
+            "dynamics": 50,
+            "opts": {},
+            "chips": {
+              "0": "Coral"
+            },
+            "look": {},
+            "maskBy": "luma",
+            "maskInvert": false,
+            "maskFeather": 0
+          }
+        },
+        {
+          "id": "63fe702b-f379-4478-a156-ca3c983f9888",
+          "type": "palette",
+          "x": 1889,
+          "y": 434,
+          "props": {
+            "mode": "toneramp",
+            "stops": [
+              {
+                "c": "#00141a",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#0b7285",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#22d3ee",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#c084fc",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#f9a8d4",
+                "auto": false,
+                "a": 1
+              }
+            ],
+            "fade": 0,
+            "solid": "#dddde0",
+            "blend": "normal",
+            "mix": 1,
+            "opacity": 1
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "2a002494-8838-4df5-9b44-328b9954c135",
+          "to": "2c8e74dd-0091-4b94-aa32-83825d615dc6",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "2c8e74dd-0091-4b94-aa32-83825d615dc6",
+          "to": "339d5555-0bc0-4c1d-869e-d0ac9d4a85f2",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "8c418a8c-1296-4fe5-a79a-e0d8fd75409b",
+          "to": "985562f5-0aa7-4523-8e0b-59cb16301226",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "985562f5-0aa7-4523-8e0b-59cb16301226",
+          "to": "7da12651-ccca-4194-b908-eda6366d292b",
+          "out": "shape",
+          "input": "a"
+        },
+        {
+          "from": "73740bcd-274b-445d-827a-eb9d4f9b623b",
+          "to": "eec06c6a-ddde-44f4-a4bf-0da4ecc847f0",
+          "out": "image",
+          "input": "image"
+        },
+        {
+          "from": "83e378da-7777-45ba-8830-b846b035c9d6",
+          "to": "8c418a8c-1296-4fe5-a79a-e0d8fd75409b",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "25630e62-c530-4927-b38d-d03a1b9ea24d",
+          "to": "5914a00f-cbf2-429f-83d4-00f85fb38748",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "5914a00f-cbf2-429f-83d4-00f85fb38748",
+          "to": "2a002494-8838-4df5-9b44-328b9954c135",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "339d5555-0bc0-4c1d-869e-d0ac9d4a85f2",
+          "to": "c25babf8-57e6-4603-8c30-fa02bd062c33",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "c25babf8-57e6-4603-8c30-fa02bd062c33",
+          "to": "83e378da-7777-45ba-8830-b846b035c9d6",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "7da12651-ccca-4194-b908-eda6366d292b",
+          "to": "73740bcd-274b-445d-827a-eb9d4f9b623b",
+          "out": "image",
+          "input": "image"
+        },
+        {
+          "from": "eec06c6a-ddde-44f4-a4bf-0da4ecc847f0",
+          "to": "dbbfbd0f-e60e-486f-b6a0-fc6ee153f3b2",
+          "out": "image",
+          "input": "image"
+        },
+        {
+          "from": "25630e62-c530-4927-b38d-d03a1b9ea24d",
+          "to": "550c464c-192e-4679-92e4-71a75870df8e",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "550c464c-192e-4679-92e4-71a75870df8e",
+          "to": "63fe702b-f379-4478-a156-ca3c983f9888",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "63fe702b-f379-4478-a156-ca3c983f9888",
+          "to": "7da12651-ccca-4194-b908-eda6366d292b",
+          "out": "shape",
+          "input": "c"
+        }
+      ],
+      "view": {
+        "yaw": 0,
+        "pit": 0,
+        "px": 0,
+        "py": 0,
+        "zm": 0.8340182453034833
+      }
+    },
+    {
+      "id": "52027c4c-3915-40f6-ac5c-b49deff82367",
+      "name": "Layer 2",
+      "visible": true,
+      "opacity": 1,
+      "blend": "screen",
+      "nodes": [
+        {
+          "id": "f801252f-c1d0-4461-87f2-6958ec6e7e06",
+          "type": "audioIn",
+          "x": 40,
+          "y": 75,
+          "props": {
+            "gain": 1,
+            "decay": 350
+          }
+        },
+        {
+          "id": "835fa99d-8105-4e41-9679-ee5a5e6421b1",
+          "type": "palette",
+          "x": 724,
+          "y": 45,
+          "props": {
+            "mode": "toneramp",
+            "stops": [
+              {
+                "c": "#1a1a2e",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#e94560",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#f5a623",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#6ee7b7",
+                "auto": false,
+                "a": 1
+              }
+            ],
+            "fade": 0,
+            "solid": "#dddde0",
+            "blend": "normal",
+            "mix": 1,
+            "opacity": 1
+          }
+        },
+        {
+          "id": "b95b1293-5093-401f-a732-d198af659c5a",
+          "type": "bloom",
+          "x": 1180,
+          "y": 70,
+          "props": {
+            "bloom": 20,
+            "edge": 0
+          }
+        },
+        {
+          "id": "3a75165e-5b5a-4b6c-b428-13f61c9ae8ef",
+          "type": "output",
+          "x": 1408,
+          "y": 80,
+          "props": {}
+        },
+        {
+          "id": "72577816-074e-49f8-a046-b6858823077c",
+          "type": "waveform3d",
+          "x": 268,
+          "y": 40,
+          "props": {
+            "mode": "ico",
+            "render": "waveform",
+            "size": 60,
+            "detail": 4,
+            "stretchX": 100,
+            "stretchY": 100,
+            "stretchZ": 100,
+            "lineShape": "dotted",
+            "styleSize": 100,
+            "styleDensity": 100,
+            "styleAngle": 0,
+            "outline": false,
+            "outlineStyle": "solid",
+            "outlineOpacity": 60,
+            "outlineWeight": 2,
+            "outlineGap": 0,
+            "outlineCount": 1,
+            "outlineSpacing": 4,
+            "words": "SOUND",
+            "font3d": "Impact",
+            "depth": 30,
+            "animSpeed": 1,
+            "clip": 1,
+            "density": 350,
+            "height": 80,
+            "thick": 2.25,
+            "contrast": 75,
+            "sensitivity": 25,
+            "fade": 0,
+            "varyHeight": true,
+            "varyThick": false,
+            "scale": 100,
+            "rotation": 0,
+            "x": 0,
+            "y": 0,
+            "tilt": 0,
+            "turn": 0,
+            "pulse": false,
+            "drive": 0.7,
+            "intensity": 100,
+            "punch": 60,
+            "release": 220,
+            "dynamics": 50,
+            "opts": {},
+            "chips": {},
+            "look": {},
+            "maskBy": "luma",
+            "maskInvert": false,
+            "maskFeather": 0
+          },
+          "auto": [
+            "rotation"
+          ]
+        },
+        {
+          "id": "b771ea3e-c3b6-4b65-96a3-1a09c13476b0",
+          "type": "spin",
+          "x": 496,
+          "y": 115,
+          "props": {
+            "spin": 5,
+            "dir": "left",
+            "speed": 3
+          }
+        },
+        {
+          "id": "ce6fcaf9-0b9a-4549-8708-b7ef14b9544c",
+          "type": "particles",
+          "x": 672,
+          "y": 263,
+          "props": {
+            "shape": "numbers",
+            "density": 3,
+            "energy": 1,
+            "speed": 3,
+            "life": 20,
+            "size": 12,
+            "spread": 50,
+            "gravity": 0,
+            "damping": 97,
+            "trail": 32
+          }
+        },
+        {
+          "id": "a1a9fdb6-d461-4785-b7b8-0c5e9bd9bba5",
+          "type": "merge",
+          "x": 952,
+          "y": 85,
+          "props": {
+            "mode": "source-over",
+            "a": 1,
+            "b": 1,
+            "c": 1,
+            "d": 1
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "b95b1293-5093-401f-a732-d198af659c5a",
+          "to": "3a75165e-5b5a-4b6c-b428-13f61c9ae8ef",
+          "out": "image",
+          "input": "image"
+        },
+        {
+          "from": "f801252f-c1d0-4461-87f2-6958ec6e7e06",
+          "to": "72577816-074e-49f8-a046-b6858823077c",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "72577816-074e-49f8-a046-b6858823077c",
+          "to": "b771ea3e-c3b6-4b65-96a3-1a09c13476b0",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "b771ea3e-c3b6-4b65-96a3-1a09c13476b0",
+          "to": "835fa99d-8105-4e41-9679-ee5a5e6421b1",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "b771ea3e-c3b6-4b65-96a3-1a09c13476b0",
+          "to": "ce6fcaf9-0b9a-4549-8708-b7ef14b9544c",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "ce6fcaf9-0b9a-4549-8708-b7ef14b9544c",
+          "to": "a1a9fdb6-d461-4785-b7b8-0c5e9bd9bba5",
+          "out": "shape",
+          "input": "b"
+        },
+        {
+          "from": "835fa99d-8105-4e41-9679-ee5a5e6421b1",
+          "to": "a1a9fdb6-d461-4785-b7b8-0c5e9bd9bba5",
+          "out": "shape",
+          "input": "a"
+        },
+        {
+          "from": "a1a9fdb6-d461-4785-b7b8-0c5e9bd9bba5",
+          "to": "b95b1293-5093-401f-a732-d198af659c5a",
+          "out": "image",
+          "input": "image"
+        }
+      ],
+      "view": {
+        "yaw": 5.678125,
+        "pit": -18.945312500000007,
+        "px": 0,
+        "py": 0,
+        "zm": 1
+      }
+    }
+  ]
+}
