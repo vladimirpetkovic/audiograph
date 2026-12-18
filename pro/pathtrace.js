@@ -277,8 +277,13 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
   if(!navigator.gpu)throw Error('Path tracing requires WebGPU in a supported browser');
   const T=await load();
   signal.throwIfAborted();
+  const adapter=await navigator.gpu.requestAdapter({featureLevel:'compatibility'});
+  signal.throwIfAborted();
+  if(!adapter)throw Error('Path tracing could not find a WebGPU adapter');
+  const requiredLimits={maxBufferSize:adapter.limits.maxBufferSize,
+    maxStorageBufferBindingSize:adapter.limits.maxStorageBufferBindingSize};
   const canvas=document.createElement('canvas'),gpuCanvas=document.createElement('canvas'),
-    renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:!!settings.traceTransparent,antialias:false});
+    renderer=new T.WebGPURenderer({canvas:gpuCanvas,alpha:!!settings.traceTransparent,antialias:false,requiredLimits});
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
   let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
     dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,disposing=null,

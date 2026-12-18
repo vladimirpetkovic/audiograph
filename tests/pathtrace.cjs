@@ -17,6 +17,16 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       args:['--ignore-gpu-blocklist','--enable-gpu-rasterization']});
     const page=await browser.newPage({viewport:{width:1400,height:950}}),errors=[],requests=[],consoleErrors=[];
+    await page.addInitScript(()=>{
+      window.traceDevices=[];
+      const requestDevice=GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice=async function(descriptor){
+        const device=await requestDevice.call(this,descriptor);
+        window.traceDevices.push({device,required:descriptor?.requiredLimits??{},
+          supported:{maxBufferSize:this.limits.maxBufferSize,maxStorageBufferBindingSize:this.limits.maxStorageBufferBindingSize}});
+        return device;
+      };
+    });
     page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
     page.on('console',m=>{if(m.type()==='error'){consoleErrors.push(m.text());console.error(m.text().slice(0,1200));}});
     const pageUrl=process.env.AUDIOGRAPH_TRACE_URL||`http://127.0.0.1:${server.address().port}/pro/?demo`;
@@ -40,6 +50,16 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
       assert.equal(await page.getByRole('button',{name:'Save PNG',exact:true}).isEnabled(),true);
     };
     await ready();
+    const buffers=await page.evaluate(async()=>{
+      const {device,required,supported}=window.traceDevices.at(-1),size=Math.min(427844736,supported.maxBufferSize);
+      device.pushErrorScope('validation');
+      const buffer=device.createBuffer({size,usage:GPUBufferUsage.STORAGE});
+      const error=await device.popErrorScope();buffer.destroy();
+      return {required,supported,size,error:error?.message??null};
+    });
+    assert.deepEqual(buffers.required,buffers.supported,'Tracing requests the buffer limits reported by the adapter, not WebGPU defaults');
+    assert.equal(buffers.error,null,'The reported scene buffer size is accepted by the actual path-tracing device');
+    console.log('Path-tracing buffer receipt',buffers);
     await dialog.locator('button[data-value="16"]').click();
     const settled=()=>page.waitForFunction(()=>document.getElementById('pathTraceStatus')?.textContent.startsWith('16 / 16'),null,{timeout:120000});
     await settled();

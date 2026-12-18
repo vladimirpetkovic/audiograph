@@ -3608,7 +3608,7 @@ async function pathTraceStill(){
     post=await createStillPost(plan.steps,{signal:controller.signal,time:elapsed,audio:stillAudio,histories,
       composition:plan.flat?plan.tree:null,images,background:settings.background});
     settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-links-v1');
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-buffer-limits-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
