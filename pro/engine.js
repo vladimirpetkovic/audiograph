@@ -355,6 +355,7 @@ export class EmitterEngine {
       const input=w.document.getElementById(id);if(!input)continue;input.step='any';
       if(['pG3Size','pG3ObjX','pG3ObjY','pG3ObjZ'].includes(id)){input.min='0.000001';input.max='1000000';}
     }
+    w.document.getElementById('pHeight').max=TYPES.waveform3d.props.height.max;
     this.defaults=w.getDefaultLayerParams();
     for(const T of Object.values(TYPES))if(T.force)for(const s of Object.values(T.props)){
       const input=s.key&&w.document.getElementById(s.key);if(!input||s.kind!=='number')continue;

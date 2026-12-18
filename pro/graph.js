@@ -578,6 +578,9 @@ export const EQ_KEYS=['eq32','eq64','eq125','eq250','eq500','eq1k','eq2k','eq4k'
 for(const type of ['waveform3d','cloner'])TYPES[type].props.scale=G('Transforms',n('Uniform scale',100,1,1600,1,{unit:'%'}));
 export const EQ_HZ=[32,64,125,250,500,1000,2000,4000,8000,16000];
 
+TYPES.waveform3d.props.height={...GEO_PROPS.height,value:400,max:5000};
+TYPES.waveform3d.props.thick={...GEO_PROPS.thick,value:5};
+
 // Every numeric property (unless noPort) can be driven by a number wire on an input port of the same name.
 TYPES.camera3d.retired=true;
 export function inputsOf(type){

@@ -33,6 +33,39 @@ with sync_playwright() as p:
         page.evaluate("""() => {
           pro.dissolve(false);pro.pause(false);
           pro.importProject({format:'audiograph-pro',version:pro.getProject().version,
+            layers:[{id:'lines',name:'Lines',visible:true,opacity:1,blend:'source-over',
+              nodes:[{id:'object',type:'waveform3d',x:0,y:0,props:{mode:'cube',render:'waveform'}},
+                {id:'flat',type:'waveform2d',x:0,y:200,props:{}},
+                {id:'out',type:'output',x:400,y:0,props:{}}],
+              edges:[{from:'object',out:'shape',to:'out',input:'image'}]}]});
+          pro.select('object');
+        }""")
+        page.wait_for_function("() => pro.engine('object')?.w?.P().height === 4 && pro.engine('object').w.P().thick === 5", timeout=45000)
+        line_fold = page.locator('.insp-fold[data-group="Line style"]')
+        if "closed" in (line_fold.get_attribute("class") or ""):
+            line_fold.locator(".insp-fold-head").click()
+        height_input = page.locator('[data-property="height"]')
+        assert height_input.input_value() == "400"
+        assert height_input.get_attribute("max") == "5000"
+        assert page.locator('[data-property="thick"]').input_value() == "5"
+        height_input.fill("5000")
+        height_input.press("Enter")
+        page.wait_for_function("() => pro.engine('object').w.P().height === 50")
+        line_settings = page.evaluate("""() => {
+          pro.pause(true);
+          pro.importProject(JSON.parse(JSON.stringify(pro.getProject())));
+          return pro.getProject().layers[0].nodes.map(n=>({id:n.id,height:n.props.height,thick:n.props.thick}));
+        }""")
+        assert line_settings[0] == {"id": "object", "height": 5000, "thick": 5}
+        assert line_settings[1] == {"id": "flat", "height": 80, "thick": 1}
+        page.evaluate("""() => {
+          const project=pro.getProject();Object.assign(project.layers[0].nodes[0].props,{height:80,thick:1});
+          pro.importProject(project);
+        }""")
+        assert page.evaluate("() => {const p=pro.getProject().layers[0].nodes[0].props;return [p.height,p.thick];}") == [80, 1]
+        page.evaluate("""() => {
+          pro.dissolve(false);pro.pause(false);
+          pro.importProject({format:'audiograph-pro',version:pro.getProject().version,
             settings:{ground:{enabled:false},camera:{dof:0}},
             layers:[{id:'clones',name:'Clones',visible:true,opacity:1,blend:'source-over',
               nodes:[{id:'a',type:'waveform3d',x:0,y:0,props:{mode:'cube',render:'normal'}},
