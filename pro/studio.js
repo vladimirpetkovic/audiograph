@@ -35,11 +35,11 @@ import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
-import {SCENES} from './scenes.js';
+import {SCENES} from './scenes.js?v=template-cleanup-v1';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';
-import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js';
+import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js?v=template-cleanup-v1';
 import {createTour,startScene} from './tour.js';
 import {DepthInput} from './depth-panel.js';
 import {depthKey,DepthClient,DEPTH_DEFAULTS} from './depth.js';
@@ -3208,7 +3208,7 @@ function presetGraph(P){
 }
 // Saved scenes replace the converted preset of the same name; RETIRED presets stay loadable (old projects) but are not offered.
 for(const P of ORIGINAL_PRESETS)if(!Object.hasOwn(TEMPLATES,P.name))TEMPLATES[P.name]=()=>presetGraph(P);
-const ORIGINAL_NAMES=[...SCENES.map(([name])=>name),...ORIGINAL_PRESETS.map(P=>P.name).filter(n=>!RETIRED.has(n)&&!SCENES.some(([s])=>s===n))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base',numeric:true}));
+const ORIGINAL_NAMES=[...SCENES.map(([name])=>name),...ORIGINAL_PRESETS.map(P=>P.name).filter(n=>!SCENES.some(([s])=>s===n))].filter(n=>!RETIRED.has(n)).sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base',numeric:true}));
 function loadTemplate(name){
   if(!Object.hasOwn(TEMPLATES,name))throw Error('Unknown template '+name);
   const layers=TEMPLATES[name]();layers.forEach((g,i)=>{if(i===0)g.blend='source-over';});

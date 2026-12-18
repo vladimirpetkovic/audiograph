@@ -230,6 +230,28 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await dragPreview();
     assert.equal(await angle(),-16,'Bypassed legacy cameras do not override the universal default');
     assert.equal((await project()).layers[0].view,undefined);
+    const retired=['Zodiac','Cell','Cloned'];
+    assert.deepEqual(await page.evaluate(names=>names.filter(name=>pro.templates.includes(name)),retired),[],
+      'Retired built-in and saved scenes are absent from template choices');
+    for(const name of retired)
+      assert.equal(await page.locator('#templateMenu .tpl-row').filter({has:page.getByRole('button',{name,exact:true})}).count(),0);
+    const morphNames=await page.evaluate(async()=>{
+      const {TEMPLATE_NAMES}=await import('./morph.js?v=template-cleanup-v1');return TEMPLATE_NAMES;
+    });
+    assert.ok(retired.every(name=>!morphNames.includes(name)),'Retired templates are not offered for morphing');
+    const legacyMorph={format:'audiograph-pro',version:10,layers:[
+      layer('Legacy',[n('oldMorph','templateMorph',{from:'Cell',to:'Zodiac',mix:50})],[edge('oldMorph','image','LegacyOut','image')])
+    ]};
+    assert.deepEqual(await page.evaluate(p=>{
+      const {from,to}=pro.validate(p).layers[0].nodes.find(n=>n.id==='oldMorph').props;return [from,to];
+    },legacyMorph),['Cell','Zodiac'],'Saved morphs using retired presets remain valid');
+    await page.evaluate(()=>pro.loadTemplate('Doppler'));
+    const dopplerParticles=await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles'));
+    assert.ok(dopplerParticles.length>0&&dopplerParticles.every(n=>n.props.space==='2d'),'Doppler loads with 2D particles');
+    await page.waitForFunction(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
+      .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
+    assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
+      .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Doppler uses the flat particle backend');
     const savedTemplate={format:'audiograph-pro',version:10,layers:[
       layer('Fit',[{...n('near','value',{value:1}),x:40,y:40},{...n('far','background',{fill:'flat',c1:'#000000'}),x:8500,y:7500}],
         [edge('far','image','FitOut','image')])

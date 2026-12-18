@@ -470,9 +470,9 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     for(const t of await page.evaluate(()=>pro.templates)){
       await pickTpl(t);await lit(.05,25000).catch(async()=>assert.fail(`${t}: ${JSON.stringify(await page.evaluate(()=>pro.stats().errors))}`));
     }
-    {const t=await page.evaluate(()=>[pro.templates.includes('Cloned'),[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)]);
-     assert.ok(t[0],'The Cloned scene is a template');assert.deepEqual(t[1],['Audiograph presets'],'Only Audiograph presets until a user template is saved');}
-    await pickTpl('Cloned');await lit(.05,25000);assert.ok((await layer0()).nodes.some(n=>n.type==='cloner'&&n.props.layout==='network'),'Cloned scene loads');
+    {const t=await page.evaluate(()=>[['Zodiac','Cell','Cloned'].some(name=>pro.templates.includes(name)),[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)]);
+     assert.equal(t[0],false,'Retired scenes are not offered as templates');assert.deepEqual(t[1],['Audiograph presets'],'Only Audiograph presets until a user template is saved');}
+    await page.evaluate(()=>pro.loadTemplate('Cloned'));await lit(.05,25000);assert.ok((await layer0()).nodes.some(n=>n.type==='cloner'&&n.props.layout==='network'),'Legacy Cloned scene remains loadable');
     {const r=await page.evaluate(async()=>{const L=pro.getProject().layers[0],lk=L.nodes.find(n=>n.type==='links'),cl=L.nodes.find(n=>n.type==='cloner');
        pro.select(lk.id);const knobs=[...document.querySelectorAll('#properties [data-property]')].map(k=>k.dataset.property);
        const P=pro.getProject();P.layers[0].nodes.find(n=>n.id===lk.id).props.width=4.5;pro.importProject(P,'links');await new Promise(r=>setTimeout(r,1200));

@@ -4,7 +4,7 @@ import {ATTRACTOR_LIST} from './attractors.js';
 import {EPI_LIST,POLAR_LIST,CA_LIST,SCOPE_LIST,LINE_STYLES,CELL_SHAPES} from './mathviz.js';
 import {cleanMapping,depthSurface,MAX_SURFACES} from './mapping.js';
 import {SHADER_EXAMPLES,SHADER_DEFAULT,parseKnobs,knobDefault} from './shaderfx.js';
-import {TEMPLATE_NAMES} from './morph.js';
+import {TEMPLATE_NAMES,TEMPLATE_BY_NAME} from './morph.js';
 import {legacyPosition} from './object-transform.js';
 import {wander} from './wander.js';
 import {cleanControlAuto,FOCAL_LENGTHS} from './knob-auto.js';
@@ -238,7 +238,8 @@ export const TYPES = {
   // Waveforms and Emitters (particles)
   templateMorph:{category:'composite',group:'Templates',label:'Preset Morph',engine:true,description:'Blend original Audiograph templates: matching layouts interpolate; different layouts crossfade. Audio drives the full stack; its finished image feeds palettes, post effects and Output.',
     inputs:{audio:'audio',drive:'number'},outputs:{image:'image'},props:{
-    from:pick('From',TEMPLATE_NAMES[0],TEMPLATE_NAMES,{noPort:true}),to:pick('To',TEMPLATE_NAMES[1],TEMPLATE_NAMES,{noPort:true}),
+    // Keep saved morphs valid; the inspector offers only active TEMPLATE_NAMES.
+    from:pick('From',TEMPLATE_NAMES[0],[...TEMPLATE_BY_NAME.keys()],{noPort:true}),to:pick('To',TEMPLATE_NAMES[1],[...TEMPLATE_BY_NAME.keys()],{noPort:true}),
     mix:n('Morph',0,0,100,1,{unit:'%'}),...COMP_PROPS}},
   attractor:{category:'waveforms',group:'Math',label:'Strange Attractor',description:'Thousands of points flowing through a chaotic 3D system (Lorenz, Aizawa, Thomas, Halvorsen, Dadras, Rössler), drawn as glowing trails. A band of the sound morphs the equations (the HUD prints them live), loudness speeds the flow and spin, each beat kicks the points outward and the attractor pulls them back. Probes follow single points with their x, y, z. White: wire a Palette after it for colour.',
     inputs:{audio:'audio'},outputs:{image:'image'},props:{
