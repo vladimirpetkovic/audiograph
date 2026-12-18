@@ -36,11 +36,11 @@ import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
-import {SCENES,SCENE_FILES} from './scenes.js?v=magnet-v1';
+import {SCENES,SCENE_FILES} from './scenes.js?v=fabric-spine-v1';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';
-import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js?v=template-cleanup-v1';
+import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js?v=template-replacements-v1';
 import {createTour,startScene} from './tour.js';
 import {DepthInput} from './depth-panel.js';
 import {depthKey,DepthClient,DEPTH_DEFAULTS} from './depth.js';
@@ -3226,11 +3226,12 @@ function loadTemplate(name){
   const load=++templateLoad,previous=state;
   const apply=(layers,settings=SCENES.find(([title])=>title===name)?.[2],version=VERSION)=>{
     if(load!==templateLoad||state!==previous)return;
-    layers.forEach((g,i)=>{if(i===0)g.blend='source-over';});
     importProject({format:'audiograph-pro',version,layers,...(settings?{settings}:{}),...(state.mapping?{mapping:state.mapping}:{})},`Template: ${name}`);
   };
   const template=TEMPLATES[name]();
-  return template instanceof Promise?template.then(p=>apply(p.layers,p.settings,p.version)):apply(template);
+  if(template instanceof Promise)return template.then(p=>apply(p.layers,p.settings,p.version));
+  template.forEach((g,i)=>{if(i===0)g.blend='source-over';});
+  return apply(template);
 }
 
 // ---------- MIDI learn & mappings ----------

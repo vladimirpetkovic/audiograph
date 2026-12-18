@@ -231,13 +231,13 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await dragPreview();
     assert.equal(await angle(),-16,'Bypassed legacy cameras do not override the universal default');
     assert.equal((await project()).layers[0].view,undefined);
-    const retired=['Zodiac','Cell','Cloned'];
+    const retired=['Zodiac','Cell','Cloned','Glass','HUD'];
     assert.deepEqual(await page.evaluate(names=>names.filter(name=>pro.templates.includes(name)),retired),[],
       'Retired built-in and saved scenes are absent from template choices');
     for(const name of retired)
-      assert.equal(await page.locator('#templateMenu .tpl-row').filter({has:page.getByRole('button',{name,exact:true})}).count(),0);
+      assert.equal(await page.locator('#templateMenu .tpl-row').filter({has:page.getByRole('button',{name,exact:true,includeHidden:true})}).count(),0);
     const morphNames=await page.evaluate(async()=>{
-      const {TEMPLATE_NAMES}=await import('./morph.js?v=template-cleanup-v1');return TEMPLATE_NAMES;
+      const {TEMPLATE_NAMES}=await import('./morph.js?v=template-replacements-v1');return TEMPLATE_NAMES;
     });
     assert.ok(retired.every(name=>!morphNames.includes(name)),'Retired templates are not offered for morphing');
     const legacyMorph={format:'audiograph-pro',version:10,layers:[
@@ -246,6 +246,10 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     assert.deepEqual(await page.evaluate(p=>{
       const {from,to}=pro.validate(p).layers[0].nodes.find(n=>n.id==='oldMorph').props;return [from,to];
     },legacyMorph),['Cell','Zodiac'],'Saved morphs using retired presets remain valid');
+    for(const name of ['Glass','HUD']){
+      await page.evaluate(name=>pro.loadTemplate(name),name);
+      assert.ok((await project()).layers.some(g=>g.nodes.length>0),`${name} remains loadable for legacy references`);
+    }
     await page.evaluate(()=>pro.loadTemplate('Doppler'));
     const dopplerParticles=await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles'));
     assert.ok(dopplerParticles.length>0&&dopplerParticles.every(n=>n.props.space==='2d'),'Doppler loads with 2D particles');
@@ -262,9 +266,12 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     assert.equal(eternity.settings.lighting.ambientOcclusion,false,'Eternity restores its saved lighting settings');
     assert.deepEqual(sceneRequests,[],'Additional saved scenes and embedded HDRs are not downloaded at startup');
     const addedScenes=[['Aurora','aurora'],['Cubism','cubism'],['Nova','nova'],
-      ['Glitch Ripples','glitch-ripples'],['Spiral','spiral'],['Magnet','magnet'],['Web','web']];
+      ['Glitch Ripples','glitch-ripples'],['Spiral','spiral'],['Magnet','magnet'],
+      ['Fabric','fabric'],['Spine','spine'],['Web','web']];
     for(const [name,file] of addedScenes){
       assert.ok(await page.evaluate(name=>pro.templates.includes(name),name),`${name} is offered as a built-in template`);
+      assert.equal(await page.locator('#templateMenu').getByRole('button',{name,exact:true,includeHidden:true}).count(),1,
+        `${name} appears once in the template menu`);
       const source=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes',file+'.ag'),'utf8'));
       const loaded=await page.evaluate(async({name,source})=>{
         const expected=pro.validate(source);
