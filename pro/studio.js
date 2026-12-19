@@ -40,7 +40,7 @@ import {SCENES,SCENE_FILES} from './scenes.js?v=fabric-spine-v1';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';
-import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js?v=template-replacements-v1';
+import {TemplateMorph,TEMPLATE_NAMES,RETIRED} from './morph.js?v=template-pruning-v1';
 import {createTour,startScene} from './tour.js';
 import {DepthInput} from './depth-panel.js';
 import {depthKey,DepthClient,DEPTH_DEFAULTS} from './depth.js';
