@@ -274,6 +274,13 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
       .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
     assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
       .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Doppler uses the flat particle backend');
+    await page.evaluate(()=>pro.loadTemplate('Fractal'));
+    const fractalParticles=await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles'));
+    assert.ok(fractalParticles.length>0&&fractalParticles.every(n=>n.props.space==='2d'),'Fractal loads with 2D particles');
+    await page.waitForFunction(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
+      .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
+    assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
+      .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Fractal uses the flat particle backend');
     await page.evaluate(()=>pro.loadTemplate('Eternity'));
     const eternity=await project(),eternityNodes=eternity.layers.flatMap(g=>g.nodes);
     assert.equal(eternityNodes.filter(n=>n.type==='gpuParticles').length,2,'Updated Eternity includes both particle branches');

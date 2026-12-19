@@ -3169,7 +3169,11 @@ const GRAY={_colorMode:'toneramp',_toneStops:['#00000000','#555555','#aaaaaa','#
 // Image / Video EQ draw the picture itself, so their quiet lines stay visible (in silence too) instead of fading out.
 const GRAY_MEDIA={...GRAY,_toneStops:['#6a6a6a','#9a9a9a','#cccccc','#ffffff']};
 const TEMPLATES={};
-for(const [name,layers] of SCENES)TEMPLATES[name]=()=>clone(layers);
+for(const [name,layers] of SCENES)TEMPLATES[name]=()=>{
+  const result=clone(layers);
+  if(name==='Fractal')for(const g of result)for(const n of g.nodes)if(n.type==='gpuParticles')n.props.space='2d';
+  return result;
+};
 for(const [name,url] of Object.entries(SCENE_FILES))TEMPLATES[name]=async()=>{
   const response=await fetch(url);
   if(!response.ok)throw Error(`Could not load ${name}: HTTP ${response.status}`);
