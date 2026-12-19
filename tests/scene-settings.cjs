@@ -305,6 +305,15 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
       },{name,source});
       assert.deepEqual(loaded,{layers:true,settings:true},`${name} loads the full scene, saved settings and required legacy migrations`);
     }
+    const echoSource=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes/echo.ag'),'utf8'));
+    assert.equal(await page.locator('#templateMenu').getByRole('button',{name:'Echo',exact:true,includeHidden:true}).count(),1);
+    const echo=await page.evaluate(async source=>{
+      const expected=pro.validate(source);await pro.loadTemplate('Echo');const actual=pro.getProject();
+      return {layers:JSON.stringify(actual.layers)===JSON.stringify(expected.layers),
+        settings:JSON.stringify(actual.settings)===JSON.stringify(expected.settings),resolution:actual.settings.resolution};
+    },echoSource);
+    assert.deepEqual(echo,{layers:true,settings:true,resolution:1440},'Echo replaces the old preset with the complete supplied scene');
+    await page.evaluate(()=>pro.loadTemplate('Web'));
     await page.route('**/scenes/aurora.ag*',route=>route.fulfill({status:503,body:'Unavailable'}));
     await page.locator('#templates').click();
     await page.locator('#templateMenu').getByRole('button',{name:'Aurora',exact:true}).click();

@@ -1,5 +1,6 @@
 // Saved Pro scenes offered as templates: [name, layers, settings?] (exported .ag projects).
 export const SCENE_FILES={
+  Echo:'./scenes/echo.ag?v=echo-v1',
   Aurora:'./scenes/aurora.ag?v=scene-library-v1',
   Cubism:'./scenes/cubism.ag?v=scene-library-v1',
   Nova:'./scenes/nova.ag?v=scene-library-v1',
