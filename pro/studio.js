@@ -3620,8 +3620,10 @@ async function pathTraceStill(){
     settings.traceTransparent=plan.flat;
     post=await createStillPost(plan.steps,{signal:controller.signal,time:elapsed,audio:stillAudio,histories,
       composition:plan.flat?plan.tree:null,images,background:settings.background});
-    settings.camera=cameraPose(settings.camera,sceneMotion.phase);
-    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-buffer-limits-v1');
+    const camera=settings.camera,nextPhase=advanceCamera(sceneMotion.phase,camera,1/30,stillAudio.bands.bass);
+    settings.tracePreviousCamera=cameraPose(camera,sceneMotion.phase-(nextPhase-sceneMotion.phase+Math.PI*2)%(Math.PI*2));
+    settings.camera=cameraPose(camera,sceneMotion.phase);
+    const {openPathTraceStill}=await import('./pathtrace.js?v=trace-materials-motion-v1');
     controller.signal.throwIfAborted();
     session=await openPathTraceStill({snapshots,settings,width:WIDTH,height:HEIGHT,signal:controller.signal,onStatus,postprocess:post.paint,
       onOptics:values=>syncLens(values),
@@ -3632,14 +3634,16 @@ async function pathTraceStill(){
     session.canvas.setAttribute('aria-label','Still preview: click an object to focus, drag to orbit, Shift-drag to pan, scroll to zoom, arrow keys to pan');image.append(session.canvas);
     controls.append(ui.field('Samples',ui.chips({options:[[16,'16'],[64,'64'],[256,'256']],value:64,onChange:v=>session.samples(+v)})));
     const lens=el('div'),lensInputs=new Map();
-    for(const [key,label,min,max,step] of [['dof','Depth of field',0,1000,1],['focus','Focus distance',.001,10000,.001]]){
+    for(const [key,label,min,max,step] of [['dof','Depth of field',0,1000,1],['focus','Focus distance',.001,10000,.001],['motionBlur','Motion blur',0,100,1]]){
       const row=el('div','pathtrace-lens-control'),range=el('input'),number=el('input');
       Object.assign(range,{type:'range',min,max,step});Object.assign(number,{type:'number',min,max,step,required:true});
       range.setAttribute('aria-label',label);number.setAttribute('aria-label',label+' value');
       lensInputs.set(key,{range,number});
       const update=input=>{
         if(!input.reportValidity()){syncLens(session.optics());return;}
-        const values=session.optics();values[key]=+input.value;session.lens(values.dof,values.focus);
+        const values=session.optics();values[key]=+input.value;
+        if(key==='motionBlur')attempt(()=>session.blur(values.motionBlur));
+        else session.lens(values.dof,values.focus);
       };
       range.oninput=()=>update(range);number.onchange=()=>update(number);
       row.append(range,number);lens.append(ui.field(label,row));
@@ -3706,6 +3710,9 @@ function renderSceneSettings(root){
   const numbers={
     'Ground height':['ground','height',-100,100,.01,SCENE_GROUND.height],
     'Ground size':['ground','size',.2,200,.1,SCENE_GROUND.size],
+    'Reflection (%)':['ground','reflection',0,100,1,SCENE_GROUND.reflection],
+    'Metallic (%)':['ground','metallic',0,100,1,SCENE_GROUND.metallic],
+    'Ground fade (%)':['ground','fade',0,100,1,SCENE_GROUND.fade],
     'Restart rigid bodies every (s)':['ground','restart',0,120,1,SCENE_GROUND.restart],
     'AO strength (%)':['lighting','aoStrength',0,100,1,SCENE_LIGHTING.aoStrength],
     'AO radius':['lighting','aoRadius',.05,10,.05,SCENE_LIGHTING.aoRadius],
@@ -3762,6 +3769,9 @@ function renderSceneSettings(root){
   groundField('Ground height','height',groundSettings.height,'number');
   groundField('Ground size','size',groundSettings.size,'number');
   groundField('Restart rigid bodies every (s)','restart',groundSettings.restart,'number');
+  groundField('Reflection (%)','reflection',groundSettings.reflection,'number');
+  groundField('Metallic (%)','metallic',groundSettings.metallic,'number');
+  groundField('Ground fade (%)','fade',groundSettings.fade,'number');
   ground.append(el('p','insp-note','One shared ground for the scene. Rigid bodies collide with it when enabled, even when it is hidden. Rigid bodies start over after the restart time (0–120 seconds; 0 never restarts).'));
   const restart=el('button','btn','Restart rigid bodies');restart.type='button';
   restart.onclick=()=>{rigidWorld.reset();if(paused)draw(elapsed);message('Rigid bodies restarted');};

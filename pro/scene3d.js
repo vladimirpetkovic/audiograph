@@ -20,7 +20,7 @@ const NATIVE_DEPTH=DEPTH_WGSL+`
 }
 @fragment fn sceneFloorDepth(fi:FlO)->@location(0) vec4f{
   let r=select(max(abs(fi.ground.x),abs(fi.ground.z)),length(fi.ground.xz),c.fl.z>0.5)/c.gi.w;
-  let a=c.fl.w*(1.0-smoothstep(0.3,1.0,r));
+  let a=c.fl.w*(1.0-smoothstep(min(0.99999,1.0-c.groundMaterial.z),1.0,r));
   if(c.gcolor.w>1.5&&a*(1.0-shadowAt(fi.wp,normalize(c.groundToObject[1].xyz),fi.pos.xy))<0.004){discard;}
   if(a<0.004){discard;}return encodeSceneDepth(fi.cp.w-length(c.cam.xyz));
 }
@@ -172,8 +172,8 @@ export function patchScene(patch){
       var mesh=window.__agScene.cloneGeometry(G.dev,g3Mesh(source.shape,source.detail),source);
       if(G.dev)G.g3m[key]=mesh;return mesh;
     }`);
-  patch('G3UF=1264','G3UF=1284');
-  patch('fl:vec4f,rs3:vec4f};','fl:vec4f,rs3:vec4f,gcolor:vec4f,groundToObject:mat4x4f};');
+  patch('G3UF=1264','G3UF=1288');
+  patch('fl:vec4f,rs3:vec4f};','fl:vec4f,rs3:vec4f,gcolor:vec4f,groundToObject:mat4x4f,groundMaterial:vec4f};');
   patch('return mix(vec3f(0.42,0.43,0.46),palAvg()*0.8,c.fl.x);','return mix(pow(c.gcolor.rgb,vec3f(2.2)),palAvg()*0.8,c.fl.x);');
   patch('st.g3n=n;st.g3req=req;', 'if(window.__agScene.groundOnly)n=0;st.g3n=n;st.g3req=req;');
   patch('var ow=st.ow,oh=st.oh,asp=ow/oh,fovY=', 'bnd=window.__agScene.rigidBounds(bnd);window.__agScene.boundsRadius=bnd;var ow=st.ow,oh=st.oh,asp=ow/oh,fovY=');
@@ -181,16 +181,33 @@ export function patchScene(patch){
     'st.ibuf=dev.createBuffer({size:st.cap*48,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST})');
   patch('st.ebuf=dev.createBuffer({size:G3NET*8*16,usage:GPUBufferUsage.STORAGE})',
     'st.ebuf=dev.createBuffer({size:G3NET*8*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC})');
+  patch('st.ipv=dev.createBuffer({size:st.cap*48,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})',
+    'st.ipv=dev.createBuffer({size:st.cap*48,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC})');
+  patch('if(!fresh)enc.copyBufferToBuffer(st.ibuf,0,st.ipv,0,cnt);',
+    'if(!fresh&&st.__agMotionTime!==st.time){enc.copyBufferToBuffer(st.ibuf,0,st.ipv,0,cnt);st.__agMotionTime=st.time;}');
   patch('if(nlk>0&&st.g3bgE&&n<=G3NET){var ce=', 'window.__agScene.rigid(st,enc,m,n,dev);\n    if(nlk>0&&st.g3bgE&&n<=G3NET){var ce=');
   patch('var fy=-hy*1.02+K(\'pG3FloorY\',0)/100*bnd;', 'var fy=window.__agScene.groundConfig?window.__agScene.groundConfig.height:-hy*1.02+K(\'pG3FloorY\',0)/100*bnd;if(window.__agScene.groundConfig){flA=window.__agScene.groundConfig.enabled&&(window.__agScene.groundConfig.visible||window.__agScene.groundConfig.shadowOnly)?0.35:0;}');
   patch('st.g3dist=dist;','st.g3dist=dist;window.__agScene.distance=dist;');
   patch('if(eye[1]<fy+bnd*0.02)flA=0;', 'if(window.__agScene.groundConfig?!window.__agScene.groundVisible(view):eye[1]<fy+bnd*0.02)flA=0;');
   patch("set(1252,K('pG3Bounce',40)/100,shSz,fy,bnd*2.4);", "set(1252,K('pG3Bounce',40)/100,shSz,fy,window.__agScene.groundConfig?window.__agScene.groundConfig.size/2:bnd*2.4);");
   patch("set(1256,K('pG3FloorTint',30)/100,K('pG3LinkPulse',100)/100,0,flA);","set(1256,window.__agScene.groundConfig?0:K('pG3FloorTint',30)/100,K('pG3LinkPulse',100)/100,window.__agScene.groundConfig?.shape==='circle'?1:0,flA);var gc=g3Hex(window.__agScene.groundConfig?.color||'#aeb0b3');set(1264,gc[0],gc[1],gc[2],window.__agScene.groundConfig?.shadowOnly?2:1);U.set(window.__agScene.groundMatrix||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],1268);");
+  patch('U.set(window.__agScene.groundMatrix||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],1268);',
+    'U.set(window.__agScene.groundMatrix||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],1268);var gm=window.__agScene.groundConfig;set(1284,(gm?.reflection??0)/100,(gm?.metallic??0)/100,(gm?.fade??70)/100,0);');
   patch("cp:vec4f,@location(2) pp:vec4f};\n@vertex fn vsf","cp:vec4f,@location(2) pp:vec4f,@location(3) ground:vec3f};\n@vertex fn vsf");
   patch("let p=vec3f(q[vi].x*c.gi.w,c.gi.z,q[vi].y*c.gi.w);\n  var o:FlO;o.pos=","let ground=vec3f(q[vi].x*c.gi.w,c.gi.z,q[vi].y*c.gi.w);let p=(c.groundToObject*vec4f(ground,1.0)).xyz;\n  var o:FlO;o.ground=ground;o.pos=");
   patch("let n=vec3f(0.0,1.0,0.0);let L=normalize(c.lit.xyz);let V=normalize(c.cam.xyz-fi.wp);","let n=normalize(c.groundToObject[1].xyz);let L=normalize(c.lit.xyz);let V=normalize(c.cam.xyz-fi.wp);");
   patch("let r=length(fi.wp.xz)/c.gi.w;let a=c.fl.w*","let r=select(max(abs(fi.ground.x),abs(fi.ground.z)),length(fi.ground.xz),c.fl.z>0.5)/c.gi.w;let a=c.fl.w*");
+  patch('1.0-smoothstep(0.3,1.0,r)','1.0-smoothstep(min(0.99999,1.0-c.groundMaterial.z),1.0,r)');
+  patch('col=col+vec3f(0.05)*pow(max(H.y,0.0),40.0)*c.lit.w*shd*3.0;',`col=col+vec3f(0.05)*pow(max(H.y,0.0),40.0)*c.lit.w*shd*3.0;
+  let reflection=c.groundMaterial.x;let metallic=c.groundMaterial.y;
+  if(max(reflection,metallic)>0.0){
+    let rough=max(0.02,0.65*(1.0-reflection));let nv=max(dot(n,V),0.0);
+    let F0=mix(vec3f(0.04),base,metallic);let F=F0+(vec3f(1.0)-F0)*pow(1.0-nv,5.0);
+    let coat=reflection*(0.04+0.96*pow(1.0-nv,5.0));
+    let environment=groundEnvironment(reflect(-V,n),rough);
+    let highlight=pow(max(dot(n,H),0.0),mix(40.0,1000.0,reflection))*c.lit.w*shd*3.0;
+    col=col*(1.0-metallic)*(1.0-coat)+(environment*(F*(1.0-coat)+vec3f(coat))+F0*highlight)*max(reflection,metallic);
+  }`);
   patch("return FOut(vec4f(col*a,a),vec4f(vel,fi.cp.w-length(c.cam.xyz),1.0),vec2f(dot(n,c.vx.xyz),dot(n,c.vy.xyz)));}","return FOut(select(vec4f(col*a,a),vec4f(vec3f(0.0),a*(1.0-shd)),c.gcolor.w>1.5),vec4f(vel,fi.cp.w-length(c.cam.xyz),1.0),vec2f(dot(n,c.vx.xyz),dot(n,c.vy.xyz)));}");
   patch("binding:1,visibility:V,buffer:{type:'read-only-storage'}","binding:1,visibility:V|F,buffer:{type:'read-only-storage'}");
   patch("binding:1,visibility:V,buffer:{type:'read-only-storage'}","binding:1,visibility:V|F,buffer:{type:'read-only-storage'}");
@@ -220,6 +237,7 @@ function unproject(x,y,z,c){
 export function installScene(w){
   let dev=null,targets=null,placement=null,enabled=false,wantSource=false,sourceFlow=null,sourceState=null,polyTargets=null,polyVertices=[],surfaceVerts=[],surfaceFaces=[];
   let modelStretch=null,collisionMesh=null,wantCollision=false,wantBounds=false,layer=null,nativeFrame=null;
+  let lastMap,lastU,lastCount,lastMesh,previousMap,previousU,previousCount,previousMesh,motionTime=-1,motionDuration=1/60;
   const canvas=()=>{const c=w.document.createElement('canvas');return c;};
   const depth=canvas(),opaque=canvas(),depthOut=canvas(),opaqueOut=canvas();
   const source=canvas();
@@ -266,7 +284,10 @@ export function installScene(w){
       }
       return w.__agPbr.decorate(device,result,mesh.pbrUV,mesh.pbrGroups);
     },
-    start(on,emit=false,flow=null,collide=false,bounds=false){enabled=on;wantSource=emit;wantCollision=collide;wantBounds=bounds;sourceFlow=flow;api.valid=false;api.sourceValid=false;api.boundsRadius=0;nativeFrame=null;if(!collide){api.nativeCollider=null;api.collisionError=null;}if(!bounds){api.nativeBounds=null;api.boundsError=null;}layer=null;placement=null;polyVertices=[];surfaceVerts=[];surfaceFaces=[];api.surfaceMesh=null;api.matrix=null;},
+    start(on,emit=false,flow=null,collide=false,bounds=false){
+      if(nativeFrame){lastMap=api.mapper();lastU=nativeFrame.st.cu.slice();lastCount=nativeFrame.n;lastMesh=nativeFrame.mesh;}
+      enabled=on;wantSource=emit;wantCollision=collide;wantBounds=bounds;sourceFlow=flow;api.valid=false;api.sourceValid=false;api.boundsRadius=0;nativeFrame=null;if(!collide){api.nativeCollider=null;api.collisionError=null;}if(!bounds){api.nativeBounds=null;api.boundsError=null;}layer=null;placement=null;polyVertices=[];surfaceVerts=[];surfaceFaces=[];api.surfaceMesh=null;api.matrix=null;
+    },
     layerPlacement(ctx,sz,off,drawW,drawH,zoom,params,rotate,cover){
       if(!(enabled||wantSource||wantCollision||wantBounds))return;
       const {width,height}=w.frameCv,dpr=sz.dpr,c=ctx.canvas;
@@ -303,6 +324,12 @@ export function installScene(w){
     },
     native(st,enc,mesh,n,P){
       if(!enabled&&!wantSource&&!wantCollision&&!wantBounds)return;
+      if(st.time!==motionTime){
+        const advancing=motionTime>=0&&st.time>motionTime;
+        motionDuration=advancing?st.time-motionTime:1/60;
+        previousMap=advancing?lastMap:null;previousU=advancing?lastU:null;
+        previousCount=lastCount;previousMesh=lastMesh;motionTime=st.time;
+      }
       nativeFrame={st,mesh,n};
       api.matrix=Array.from(st.cu.slice(0,16));api.distance=st.g3dist;
       if((wantCollision||wantBounds)&&(api.colliderArray!==mesh.arr||api.colliderCount!==n)){
@@ -340,15 +367,18 @@ export function installScene(w){
       if(!n||!mesh.tris)throw Error('The object has no visible mesh instances');
       if(u[53]!==0)throw Error('Path tracing requires solid rendering, not wire or edges');
       const linkCount=n<=3000&&st.g3bgE?Math.round(u[188])*n:0,
-        buffer=dev.createBuffer({size:n*48+linkCount*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+        buffer=dev.createBuffer({size:n*96+linkCount*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       const encoder=dev.createCommandEncoder();encoder.copyBufferToBuffer(st.ibuf,0,buffer,0,n*48);
-      if(linkCount)encoder.copyBufferToBuffer(st.ebuf,0,buffer,n*48,linkCount*16);
+      encoder.copyBufferToBuffer(st.ipv,0,buffer,n*48,n*48);
+      if(linkCount)encoder.copyBufferToBuffer(st.ebuf,0,buffer,n*96,linkCount*16);
       dev.queue.submit([encoder.finish()]);
       try{
         await buffer.mapAsync(GPUMapMode.READ);
         const data=buffer.getMappedRange(),instances=new Float32Array(data,0,n*12).slice(),
-          links=linkCount?new Float32Array(data,n*48,linkCount*4).slice():null;
-        return {arr:mesh.arr,uv:mesh.pbrUV,groups:mesh.pbrGroups,instances,links,u,map,palette:api.palette?.slice()};
+          links=linkCount?new Float32Array(data,n*96,linkCount*4).slice():null,
+          previous=previousMap&&previousU&&previousCount===n&&previousMesh?.arr.length===mesh.arr.length?
+            {instances:new Float32Array(data,n*48,n*12).slice(),u:previousU,map:previousMap,arr:previousMesh.arr}:null;
+        return {arr:mesh.arr,uv:mesh.pbrUV,groups:mesh.pbrGroups,instances,links,u,map,previous,motionDuration,palette:api.palette?.slice()};
       }finally{buffer.destroy();}
     },
     stretchModel(model){

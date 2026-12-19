@@ -476,6 +476,119 @@ const scene={format:'audiograph-pro',version:10,settings:{camera:{turn:20,tilt:1
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     assert.deepEqual(await particleState(),frozenParticles,'Rendering does not advance or rewrite the particle simulation');
     assert.deepEqual(await page.evaluate(()=>pro.getProject()),particleProject,'Particle rendering leaves the saved project unchanged');
+    const trailCloud=structuredClone(cloud);
+    Object.assign(trailCloud.layers[0].nodes.find(n=>n.id==='particles').props.opts,{pSpAmount:2,pSpSpeed:100,pSpTrail:200,pSpSize:10});
+    await page.evaluate(p=>{pro.importProject(p);pro.pause(false);},trailCloud);
+    await page.waitForFunction(()=>Object.values(pro.engine('particles')?.w?.agSim.stats().layers||{}).some(s=>s.emitted>150),null,{timeout:45000});
+    await page.waitForTimeout(750);await page.evaluate(()=>pro.pause(true));
+    const trailState=()=>page.evaluate(async()=>{
+      const p=await pro.engine('particles').w.agSim.captureParticles();
+      return {heads:p.radii.length,trails:p.trails.length/10,positions:[...p.positions.slice(0,30)],tail:[...p.trails.slice(0,20)],
+        moving:p.velocities.some(v=>Math.abs(v)>.01),valid:p.trails.every(Number.isFinite)};
+    });
+    const frozenTrails=await trailState(),trailProject=await page.evaluate(()=>pro.getProject());
+    assert.ok(frozenTrails.trails>100&&frozenTrails.moving&&frozenTrails.valid,'Native history exports non-degenerate finite 3D trails and actual particle velocity');
+    await page.evaluate(()=>pro.pathTraceStill());await ready();await dialog.locator('button[data-value="16"]').click();await settled();
+    assert.match(await status.textContent(),new RegExp(`\\| ${(frozenTrails.heads*8+frozenTrails.trails*24).toLocaleString()} triangles`),
+      'Every live trail segment contributes actual traceable geometry');
+    assert.match(await status.textContent(),new RegExp(`\\| ${frozenTrails.trails.toLocaleString()} trail segments$`));
+    const trailView=await thumb();
+    await dialog.getByLabel('Motion blur',{exact:true}).evaluate(el=>{el.value=100;el.dispatchEvent(new Event('input',{bubbles:true}));});
+    assert.equal(await dialog.getByLabel('Motion blur value',{exact:true}).inputValue(),'100');
+    assert.ok(difference(trailView,await thumb())>.05,'The slider visibly blurs actual moving particles before connected bloom');
+    assert.ok((await png()).length>10000,'Blurred particle trails save as PNG');
+    await dialog.getByLabel('Motion blur value',{exact:true}).fill('0');await dialog.getByLabel('Motion blur value',{exact:true}).press('Tab');
+    assert.ok(difference(trailView,await thumb())<.05,'Zero motion blur restores the exact sharp trace without resampling');
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await trailState(),frozenTrails,'Trail export and motion blur never advance the live simulation');
+    assert.deepEqual(await page.evaluate(()=>pro.getProject()),trailProject,'Still-only blur does not edit the project');
+    console.log('Traced trail receipt',{heads:frozenTrails.heads,trails:frozenTrails.trails});
+    const spinning=structuredClone(scene);
+    spinning.settings.ground.enabled=false;
+    spinning.layers[0].nodes[0]={id:'mesh',type:'cloner',x:0,y:0,props:{countX:3,countY:1,countZ:1,cloneSpin:100}};
+    spinning.layers[0].nodes.push({id:'motionLinks',type:'links',x:150,y:0,props:{links:2,distance:400,width:4}});
+    spinning.layers[0].edges=[{from:'mesh',out:'shape',to:'motionLinks',input:'shape'},{from:'motionLinks',out:'shape',to:'out',input:'image'}];
+    await page.evaluate(p=>{pro.importProject(p);pro.pause(false);},spinning);
+    await page.waitForFunction(()=>pro.engine('mesh')?.w?.__agScene.valid,null,{timeout:45000});
+    await page.waitForTimeout(600);await page.evaluate(()=>pro.pause(true));
+    const objectMotion=()=>page.evaluate(async()=>{
+      const {createTraceScene}=await import('./pathtrace.js?v=trace-materials-motion-v1'),
+        snapshot=await pro.engine('mesh').w.__agScene.captureNative(),
+        model=await createTraceScene([snapshot],pro.getProject().settings,128,72);
+      try{
+        let delta=0;
+        for(const [mesh,points] of model.motionMeshes){
+          const previous=points(),p=mesh.geometry.getAttribute('position'),m=mesh.matrixWorld.elements;
+          for(let i=0;i<p.count;i++)for(let k=0;k<3;k++){
+            const world=m[k]*p.getX(i)+m[4+k]*p.getY(i)+m[8+k]*p.getZ(i)+m[12+k];
+            delta=Math.max(delta,Math.abs(world-previous[i*3+k]));
+          }
+        }
+        return {delta,links:model.links,motionTargets:model.motionMeshes.size,objects:model.objects,
+          previous:[...snapshot.previous.instances.slice(0,12)],duration:snapshot.motionDuration};
+      }finally{model.dispose();}
+    });
+    const movingObject=await objectMotion();
+    assert.ok(movingObject.delta>.001,'Native instance rotation exports nonzero world-space motion, not only particle movement');
+    assert.ok(movingObject.links>0&&movingObject.motionTargets>movingObject.objects,'Connected 3D links are included in motion reconstruction');
+    await page.waitForTimeout(500);
+    assert.deepEqual(await objectMotion(),movingObject,'Repeated paused renders retain the last real motion instead of overwriting it with zero velocity');
+    const opticalReceipts=await page.evaluate(async()=>{
+      const {openPathTraceStill}=await import('./pathtrace.js?v=trace-materials-motion-v1'),
+        base=structuredClone(pro.getProject().settings);
+      base.camera={...base.camera,turn:0,tilt:20,zoom:100,dof:0};base.background='#000000';base.environment=null;
+      const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
+      const render=async(settings,velocities,check,snapshot)=>{
+        const controller=new AbortController();let session,resolve,reject;
+        const complete=new Promise((a,b)=>{resolve=a;reject=b;});
+        try{
+          session=await openPathTraceStill({snapshots:[snapshot??{kind:'particles',positions:new Float32Array(settings.tracePreviousCamera?[.5,.1,.4]:[0,0,0]),
+            radii:new Float32Array([.12]),colors:new Float32Array([5,.1,.1]),velocities}],settings,width:128,height:72,
+            signal:controller.signal,onReady:()=>{},onStatus:(text,error)=>{if(error)reject(Error(text));else if(text.startsWith('16 / 16'))resolve();}});
+          session.samples(16);await complete;
+          const pixels=()=>[...session.canvas.getContext('2d').getImageData(0,0,128,72).data],original=pixels();
+          return await check(session,pixels,original);
+        }finally{controller.abort();await session?.dispose();}
+      },ground={...base.ground,enabled:true,visible:true,height:-.25,size:3,color:'#909090',reflection:0,metallic:0,fade:0},
+        receipt={};
+      const sample=ground=>render({...base,ground},undefined,async(s,p,o)=>o),
+        matte=await sample(ground);
+      receipt.reflection=difference(matte,await sample({...ground,reflection:100}));
+      receipt.metallic=difference(matte,await sample({...ground,metallic:100}));
+      receipt.squareFade=difference(matte,await sample({...ground,fade:100}));
+      const circle=await sample({...ground,shape:'circle'});
+      receipt.circleFade=difference(circle,await sample({...ground,shape:'circle',fade:100}));
+      for(const [name,settings,velocity] of [
+        ['moving',{...base,ground:{...ground,enabled:false}},new Float32Array([8,0,0])],
+        ['stationary',{...base,ground:{...ground,enabled:false}},new Float32Array(3)],
+        ['camera',{...base,ground:{...ground,enabled:false},tracePreviousCamera:{...base.camera,turn:-30}},new Float32Array(3)],
+        ['transparent',{...base,ground:{...ground,enabled:false},traceTransparent:true},new Float32Array([8,0,0])]
+      ])receipt[name]=await render(settings,velocity,async(session,pixels,original)=>{
+        session.blur(100);const blurred=pixels(),delta=difference(original,blurred),blob=await session.save(),
+          bitmap=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=128;canvas.height=72;
+        canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+        const pngDelta=difference(blurred,[...canvas.getContext('2d').getImageData(0,0,128,72).data]);
+        session.blur(0);return {delta,pngDelta,restored:difference(original,pixels())};
+      });
+      const y=Math.sin(base.camera.tilt*Math.PI/180)*.3,z=Math.cos(base.camera.tilt*Math.PI/180)*.3;
+      receipt.trailOnly=await render({...base,ground:{...ground,enabled:false}},undefined,async(session,pixels,original)=>{
+        let blue=0;for(let i=0;i<original.length;i+=4)if(original[i+2]>40&&original[i+2]>original[i]*1.5)blue++;
+        return blue;
+      },{kind:'particles',positions:new Float32Array(0),radii:new Float32Array(0),colors:new Float32Array(0),
+        trails:new Float32Array([0,-y,-z,0,y,z,.08,0,.5,5])});
+      return receipt;
+    });
+    console.log('Ground and motion pixel receipts',opticalReceipts);
+    for(const key of ['reflection','metallic','squareFade','circleFade'])assert.ok(opticalReceipts[key]>1,`${key} changes actual traced pixels`);
+    assert.ok(opticalReceipts.moving.delta>.2&&opticalReceipts.camera.delta>.2,'Motion follows captured particle and camera movement');
+    assert.ok(opticalReceipts.stationary.delta<.05,'Stationary geometry stays sharp instead of receiving an arbitrary directional blur');
+    assert.ok(opticalReceipts.trailOnly>20,'Trail geometry renders actual coloured pixels even without a particle head, viewed along its axis');
+    assert.ok(opticalReceipts.transparent.delta>.2,'Motion blur also preserves transparent traced compositions');
+    for(const key of ['moving','stationary','camera','transparent']){
+      assert.ok(opticalReceipts[key].pngDelta<=(key==='transparent'?1/255:0),
+        'PNG pixels match the blurred preview, allowing transparent-canvas round-trip rounding');
+      assert.equal(opticalReceipts[key].restored,0,'Zero blur recovers the original trace exactly');
+    }
     const largeScene=await page.evaluate(async()=>{
       const {openPathTraceStill}=await import('./pathtrace.js?v=trace-history-v1'),count=62501,
         positions=new Float32Array(count*3),radii=new Float32Array(count).fill(.006),colors=new Float32Array(count*3).fill(1);

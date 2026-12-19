@@ -32,6 +32,14 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.ground.color,'#000000','New ground defaults to black');
     const savedGround={...scene,settings:{ground:{color:'#b98152'}}};
     assert.equal((await page.evaluate(p=>pro.validate(p),savedGround)).settings.ground.color,'#b98152','Saved ground colours are preserved');
+    assert.deepEqual(await page.evaluate(()=>{const g=pro.getProject().settings.ground;return [g.reflection,g.metallic,g.fade];}),[0,0,70],
+      'Legacy scenes keep matte non-metallic ground and the existing edge fade');
+    for(const [key,value] of [['reflection',101],['metallic',-1],['fade',Infinity]]){
+      assert.match(await page.evaluate(({scene,key,value})=>{
+        scene.settings.ground[key]=value;
+        try{pro.validate(scene);return 'accepted';}catch(error){return error.message;}
+      },{scene,key,value}),/Ground (reflection|metallic|fade)/,'Invalid material values cannot enter a saved scene');
+    }
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.gravity,undefined,'Scene settings have no global gravity');
     for(const enabled of [false,true]){
       const legacy=await page.evaluate(({scene,enabled})=>{
@@ -75,6 +83,15 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     const setKnob=(k,value,commit,mode)=>knob(k,mode).evaluate((el,{value,commit})=>{
       el.value=value;el.dispatchEvent(new Event(commit?'change':'input',{bubbles:true}));
     },{value,commit});
+    for(const [key,value] of [['reflection',75],['metallic',80],['fade',25]]){
+      await setKnob(key,value,false,'scene:ground');await setKnob(key,value,true,'scene:ground');
+    }
+    const materialGround=(await project()).settings.ground;
+    assert.deepEqual([materialGround.reflection,materialGround.metallic,materialGround.fade],[75,80,25]);
+    assert.deepEqual((await page.evaluate(p=>pro.validate(JSON.parse(JSON.stringify(p))),await project())).settings.ground,materialGround,
+      'Ground materials and fade survive scene serialization');
+    await page.evaluate(()=>pro.undo());assert.equal((await project()).settings.ground.fade,70);
+    await page.evaluate(()=>pro.redo());assert.equal((await project()).settings.ground.fade,25);
     assert.equal(await knob('dof').inputValue(),'45');
     await setKnob('dof',60,false);
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),60,'The gear exposes live universal camera controls');

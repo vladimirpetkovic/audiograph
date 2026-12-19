@@ -180,7 +180,11 @@ fn importedSpecular(r:vec3f,rough:f32)->vec3f{return textureSampleLevel(envSpecT
 `;
 
 export function patchEnvironment(patch){
-  patch('fn envC(r:vec3f,rough:f32)->vec3f{',SHADER+'\nfn envC(r:vec3f,rough:f32)->vec3f{');
+  patch('fn envC(r:vec3f,rough:f32)->vec3f{',SHADER+`
+fn groundEnvironment(r:vec3f,rough:f32)->vec3f{
+  return select(envC(r,rough)*c.env.y,importedSpecular(r,rough),envSettings.x>0.5);
+}
+fn envC(r:vec3f,rough:f32)->vec3f{`);
   patch('var col=base*(c.lit.w*max(L.y,0.0)*shd*0.95+c.l2.x*0.5*vec3f(0.85,0.9,1.05));','var col=base*(c.lit.w*max(L.y,0.0)*shd*0.95+c.l2.x*0.5*vec3f(0.85,0.9,1.05)+select(vec3f(0.0),importedDiffuse(n),envSettings.x>0.5));');
   patch('(hemi*c.l2.x+envC(n,1.0)*0.12);','(hemi*c.l2.x+select(envC(n,1.0)*0.12,importedDiffuse(n),envSettings.x>0.5));');
   patch('envC(reflect(-V,n),rough)*Fe*c.env.y;','select(envC(reflect(-V,n),rough)*c.env.y,importedSpecular(reflect(-V,n),rough),envSettings.x>0.5)*Fe;');

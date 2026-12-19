@@ -1108,7 +1108,7 @@ export const SCENE_CAMERA_PROPS={
   px:n('Pan X',0,-4,4,.01),py:n('Pan Y',0,-4,4,.01)
 };
 export const SCENE_CAMERA=Object.fromEntries(Object.entries(SCENE_CAMERA_PROPS).map(([k,s])=>[k,clone(s.value)]));
-export const SCENE_GROUND={enabled:true,visible:true,shadows:true,shape:'square',color:'#000000',height:-1.2,size:20,restart:30};
+export const SCENE_GROUND={enabled:true,visible:true,shadows:true,shape:'square',color:'#000000',reflection:0,metallic:0,fade:70,height:-1.2,size:20,restart:30};
 export const SCENE_LIGHTING={shadows:true,ambientOcclusion:false,aoStrength:60,aoRadius:1,depthHaze:false,hazeStrength:60,hazeStart:3,hazeEnd:20,hazeColor:'#aeb0b3'};
 export const SCENE_DEFAULTS={background:'#000000',camera:SCENE_CAMERA,ground:SCENE_GROUND,lighting:SCENE_LIGHTING,environment:null};
 function cleanSceneSettings(s){
@@ -1129,7 +1129,9 @@ function cleanSceneSettings(s){
     const g={...SCENE_GROUND,...s.ground};
     if(!s.ground||typeof s.ground!=='object'||Array.isArray(s.ground)||typeof g.enabled!=='boolean'||typeof g.visible!=='boolean'||typeof g.shadows!=='boolean')throw Error('Invalid scene ground');
     if(!['square','circle'].includes(g.shape))throw Error('Invalid ground shape');
-    out.ground={enabled:g.enabled,visible:g.visible,shadows:g.shadows,shape:g.shape,color:cleanProp(color('Ground colour',SCENE_GROUND.color),g.color,'Ground colour'),height:finite(g.height,-100,100,'Ground height'),size:finite(g.size,.2,200,'Ground size'),restart:finite(g.restart,0,120,'Rigid body restart')};
+    out.ground={enabled:g.enabled,visible:g.visible,shadows:g.shadows,shape:g.shape,color:cleanProp(color('Ground colour',SCENE_GROUND.color),g.color,'Ground colour'),
+      reflection:finite(g.reflection,0,100,'Ground reflection'),metallic:finite(g.metallic,0,100,'Ground metallic'),fade:finite(g.fade,0,100,'Ground fade'),
+      height:finite(g.height,-100,100,'Ground height'),size:finite(g.size,.2,200,'Ground size'),restart:finite(g.restart,0,120,'Rigid body restart')};
   }
   if(s.environment!==undefined){
     const e=s.environment;

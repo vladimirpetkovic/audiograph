@@ -1,38 +1,66 @@
 import {instanceMapper} from './rigid.js';
 import {sceneProjection} from './camera.js';
 import {environmentPixels} from './environment.js';
+import {createTraceMotion} from './trace-motion.js';
 
 let library;
-const load=()=>library??=import('./vendor/pathtracer.js?v=trace-interactive-v1');
+const load=()=>library??=import('./vendor/pathtracer.js?v=trace-materials-v1');
 const clamp=v=>Math.max(0,Math.min(1,v));
 
 export async function createTraceScene(snapshots,settings,width,height){
   const T=await load(),scene=new T.Scene(),resources=new Set();
   const own=r=>(resources.add(r),r);
   const dispose=()=>{for(const r of resources)r.dispose();resources.clear();};
-  let triangles=0,objects=0,particles=0,links=0,particleUnit,dotUnit;
-  const subjects=[];
+  let triangles=0,objects=0,particles=0,links=0,trails=0,particleUnit,dotUnit;
+  const subjects=[],motionMeshes=new Map();
   try{
     scene.background=settings.traceTransparent?null:new T.Color(settings.background);
     for(const snapshot of snapshots){
       if(snapshot.kind==='particles'){
-        const {positions,radii,colors}=snapshot,count=radii.length;
-        if(!count)continue;
-        triangles+=count*8;
+        const {positions,radii,colors,velocities}=snapshot,count=radii.length,trailCount=(snapshot.trails?.length??0)/10;
+        if(!count&&!trailCount)continue;
+        triangles+=count*8+trailCount*24;
         particleUnit??=own(new T.OctahedronGeometry(1,0));
         const source=particleUnit.getAttribute('position'),normal=particleUnit.getAttribute('normal'),
-          vertexCount=source.count*count,pos=new Float32Array(vertexCount*3),norm=new Float32Array(vertexCount*3),rgb=new Float32Array(vertexCount*3);
+          vertexCount=source.count*count+trailCount*72,pos=new Float32Array(vertexCount*3),norm=new Float32Array(vertexCount*3),rgb=new Float32Array(vertexCount*3);
         for(let i=0;i<count;i++)for(let j=0;j<source.count;j++)for(let k=0;k<3;k++){
           const index=(i*source.count+j)*3+k;
           pos[index]=positions[i*3+k]+source.array[j*3+k]*radii[i];
           norm[index]=normal.array[j*3+k];rgb[index]=colors[i*3+k];
+        }
+        let offset=source.count*count*3;
+        for(let i=0;i<trailCount;i++){
+          const o=i*10,data=snapshot.trails,a=Array.from(data.subarray(o,o+3)),b=Array.from(data.subarray(o+3,o+6)),
+            delta=b.map((v,k)=>v-a[k]),length=Math.hypot(...delta),axis=delta.map(v=>v/length),
+            seed=Math.abs(axis[1])<.9?[axis[2],0,-axis[0]]:[0,-axis[2],axis[1]],
+            size=Math.hypot(...seed),right=seed.map(v=>v/size),
+            up=[axis[1]*right[2]-axis[2]*right[1],axis[2]*right[0]-axis[0]*right[2],axis[0]*right[1]-axis[1]*right[0]],
+            vertex=(point,angle,normal=null,radius=data[o+6])=>{
+              for(let k=0;k<3;k++){
+                const n=right[k]*Math.cos(angle)+up[k]*Math.sin(angle);
+                pos[offset]=point[k]+n*radius;norm[offset]=normal?normal[k]:n;rgb[offset]=data[o+7+k];offset++;
+              }
+            };
+          for(let side=0;side<6;side++){
+            const x=side*Math.PI/3,y=(side+1)*Math.PI/3,back=axis.map(v=>-v);
+            vertex(a,x);vertex(a,y);vertex(b,x);vertex(a,y);vertex(b,y);vertex(b,x);
+            vertex(a,0,back,0);vertex(a,y,back);vertex(a,x,back);
+            vertex(b,0,axis,0);vertex(b,x,axis);vertex(b,y,axis);
+          }
         }
         const geometry=own(new T.BufferGeometry());
         for(const [name,array] of [['position',pos],['normal',norm],['color',rgb]])geometry.setAttribute(name,new T.BufferAttribute(array,3));
         const material=own(new T.MeshPhysicalNodeMaterial({color:0x000000,roughness:1,specularIntensity:0}));
         material.emissiveNode=T.attribute('color','vec3');
         const mesh=new T.Mesh(geometry,material);mesh.visibleToShadowRays=settings.lighting.shadows;
-        scene.add(mesh);subjects.push(mesh);objects+=count;particles+=count;continue;
+        if(velocities){
+          motionMeshes.set(mesh,()=>{
+            const previous=pos.slice();
+            for(let i=0;i<count;i++)for(let j=0;j<source.count;j++)for(let k=0;k<3;k++)previous[(i*source.count+j)*3+k]-=velocities[i*3+k]/30;
+            return previous;
+          });
+        }
+        scene.add(mesh);subjects.push(mesh);objects+=count+trailCount;particles+=count;trails+=trailCount;continue;
       }
       const {arr,uv,groups,instances,u,map,palette}=snapshot,cache=new Map(),materials=new Map();
       const material=source=>{
@@ -132,10 +160,24 @@ export async function createTraceScene(snapshots,settings,width,height){
           axes[0][0],axes[1][0],axes[2][0],origin[0],
           axes[0][1],axes[1][1],axes[2][1],origin[1],
           axes[0][2],axes[1][2],axes[2][2],origin[2],0,0,0,1);
+        if(snapshot.previous){
+          motionMeshes.set(mesh,()=>{
+            const previous=instanceMapper(snapshot.previous.instances,i,snapshot.previous.u,snapshot.previous.map),
+              attribute=part.geometry.getAttribute('position'),points=new Float32Array(attribute.count*3),
+              scale=(1/30)/snapshot.motionDuration;
+            for(let j=0;j<attribute.count;j++){
+              const p=[attribute.getX(j),attribute.getY(j),attribute.getZ(j)],offset=faces[Math.floor(j/3)]+j%3*16,
+                old=snapshot.previous.arr?Array.from(snapshot.previous.arr.subarray(offset,offset+3)):p,
+                a=point(...p),b=previous(...old);
+              for(let k=0;k<3;k++)points[j*3+k]=a[k]+(b[k]-a[k])*scale;
+            }
+            return points;
+          });
+        }
         mesh.visibleToShadowRays=settings.lighting.shadows;scene.add(mesh);subjects.push(mesh);objects++;
       }
       if(snapshot.links&&u[191]>0){
-        const positions=[],normals=[],colors=[],seen=new Set(),sides=6,
+        const positions=[],normals=[],colors=[],linkMotion=[],seen=new Set(),sides=6,
           edgeColor=new T.Color(...u.slice(64,67)).convertSRGBToLinear(),
           endpointColor=id=>{
             if(!palette&&u[67]<1)throw Error('The link palette is not ready; render the scene before path tracing');
@@ -162,6 +204,7 @@ export async function createTraceScene(snapshots,settings,width,height){
             pulse=1-u[1257]+u[1257]*(.55+.9*Math.max(0,Math.min(1.4,(instances[a*12+3]+instances[b*12+3])*.5))),
             brightness=weight*u[191]*pulse*2,ca=endpointColor(a).multiplyScalar(brightness),cb=endpointColor(b).multiplyScalar(brightness);
           if(!(radius>0))continue;
+          const firstVertex=positions.length;
           const tube=(from,to)=>{
             const P=A.clone().addScaledVector(axis,from),Q=A.clone().addScaledVector(axis,to),
               pc=ca.clone().lerp(cb,from/length),qc=ca.clone().lerp(cb,to/length),back=axis.clone().negate();
@@ -192,6 +235,12 @@ export async function createTraceScene(snapshots,settings,width,height){
               if((style===2||style===3)&&center-radius<length)dot(Math.min(center,length));
             }
           }
+          if(snapshot.previous){
+            const old=snapshot.previous,previousA=old.map(Array.from(old.instances.subarray(a*12,a*12+3))),
+              previousB=old.map(Array.from(old.instances.subarray(b*12,b*12+3)));
+            linkMotion.push({start:firstVertex,end:positions.length,origin:A.toArray(),axis:axis.toArray(),length,
+              a:previousA.map((v,k)=>v-A.getComponent(k)),b:previousB.map((v,k)=>v-B.getComponent(k))});
+          }
           links++;
         }
         if(positions.length){
@@ -201,6 +250,14 @@ export async function createTraceScene(snapshots,settings,width,height){
           const material=own(new T.MeshPhysicalNodeMaterial({color:0x000000,roughness:1,specularIntensity:0,side:T.DoubleSide}));
           material.emissiveNode=T.attribute('color','vec3');
           const mesh=new T.Mesh(geometry,material);mesh.visibleToShadowRays=settings.lighting.shadows;
+          if(linkMotion.length)motionMeshes.set(mesh,()=>{
+            const previous=new Float32Array(positions),scale=(1/30)/snapshot.motionDuration;
+            for(const segment of linkMotion)for(let i=segment.start;i<segment.end;i+=3){
+              const t=clamp(segment.axis.reduce((sum,v,k)=>sum+(positions[i+k]-segment.origin[k])*v,0)/segment.length);
+              for(let k=0;k<3;k++)previous[i+k]+=(segment.a[k]*(1-t)+segment.b[k]*t)*scale;
+            }
+            return previous;
+          });
           scene.add(mesh);subjects.push(mesh);triangles+=positions.length/9;
         }
       }
@@ -209,7 +266,13 @@ export async function createTraceScene(snapshots,settings,width,height){
     const ground=settings.ground;
     if(ground.enabled&&ground.visible){
       const geometry=own(ground.shape==='circle'?new T.CircleGeometry(ground.size/2,96):new T.PlaneGeometry(ground.size,ground.size));
-      const m=own(new T.MeshPhysicalMaterial({color:new T.Color(ground.color),roughness:.65,side:T.DoubleSide}));
+      const reflection=(ground.reflection??0)/100,fade=(ground.fade??70)/100,
+        m=own(new T.MeshPhysicalNodeMaterial({color:new T.Color(ground.color),roughness:Math.max(.02,.65*(1-reflection)),
+          metalness:(ground.metallic??0)/100,clearcoat:reflection,clearcoatRoughness:.02,side:T.DoubleSide}));
+      if(fade>0){
+        const p=T.uv().mul(2).sub(1),r=ground.shape==='circle'?p.length():p.x.abs().max(p.y.abs());
+        m.opacityNode=T.smoothstep(Math.min(.99999,1-fade),1,r).oneMinus();m.transparent=true;
+      }
       const floor=new T.Mesh(geometry,m);floor.rotation.x=-Math.PI/2;floor.position.y=ground.height;
       floor.visibleToShadowRays=settings.lighting.shadows;scene.add(floor);
     }
@@ -269,7 +332,15 @@ export async function createTraceScene(snapshots,settings,width,height){
       return {minFocus:Math.max(.001,Math.floor((near-padding)*1000)/1000),
         maxFocus:Math.max(.002,Math.ceil((far+padding)*1000)/1000)};
     };
-    return {scene,camera,target,subjects,focusRange,objects,particles,links,triangles,dispose,setLens};
+    let cameraMotion;
+    if(settings.tracePreviousCamera){
+      const previous=sceneProjection(settings.tracePreviousCamera,width/height),matrix=new T.Vector3();
+      const eye=new T.Vector3(...previous.eye),up=new T.Vector3(...previous.up),old=camera.clone();
+      old.position.copy(eye);old.up.copy(up);old.lookAt(matrix.copy(eye).add(new T.Vector3(...previous.forward)));
+      old.fov=2*Math.atan(previous.lens[1])*180/Math.PI;old.updateProjectionMatrix();old.updateMatrixWorld(true);
+      cameraMotion=camera.matrixWorld.clone().invert().multiply(old.matrixWorld);
+    }
+    return {scene,camera,cameraMotion,motionMeshes,target,subjects,focusRange,objects,particles,links,trails,triangles,dispose,setLens};
   }catch(error){dispose();throw error;}
 }
 
@@ -287,7 +358,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
   canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
   let tracer,model,controls,raf=0,closed=false,ready=false,reading=false,lastRead=0,revision=0,initializing=true,rendererDisposed=false,
     dof=settings.performance?.dof===false?0:settings.camera.dof,focus=0,focusPoint=null,disposing=null,
-    interacting=false,dirty=false,fast=null,fastQueued=false,wheelMoving=false,wheelTimer=0,click=null;
+    interacting=false,dirty=false,fast=null,fastQueued=false,wheelMoving=false,wheelTimer=0,click=null,motion=null,motionBlur=0;
   const pointers=new Set(),keys=new Set();
   const dispose=()=>{
     closed=true;cancelAnimationFrame(raf);
@@ -296,7 +367,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     if(disposing)return disposing;
     controls?.dispose();controls=null;
     const finish=()=>{
-      tracer?.dispose();tracer=null;model?.dispose();model=null;
+      motion?.dispose();motion=null;tracer?.dispose();tracer=null;model?.dispose();model=null;
       if(renderer.hasInitialized()&&!rendererDisposed){renderer.dispose();rendererDisposed=true;}
     };
     // Join in-flight GPU readbacks before destroying their buffers.
@@ -332,6 +403,10 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     const present=()=>{
       ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(gpuCanvas,0,0);
+      if(motionBlur>0){
+        motion??=createTraceMotion(model,width,height);
+        motion.paint(canvas,motionBlur/100);
+      }
       if(postprocess)postprocess(canvas,{historyValid:viewState().every((value,i)=>Math.abs(value-capturedView[i])<1e-8)});
     };
     const tick=()=>{
@@ -347,7 +422,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
           tracer.getSampleCountsAsync().then(counts=>{
             if(closed||interacting||generation!==revision)return;
             if(counts.min>=1&&!ready){ready=true;onReady();}
-            onStatus(`${Math.floor(counts.avg)} / ${tracer.maxSamples} samples | ${model.triangles.toLocaleString()} triangles${model.particles?` | ${model.particles.toLocaleString()} particles`:''}`);
+            onStatus(`${Math.floor(counts.avg)} / ${tracer.maxSamples} samples | ${model.triangles.toLocaleString()} triangles${model.particles?` | ${model.particles.toLocaleString()} particles`:''}${model.trails?` | ${model.trails.toLocaleString()} trail segments`:''}`);
             if(counts.finished>=1){cancelAnimationFrame(raf);raf=0;}
           }).catch(fail).finally(()=>{reading=false;});
         }
@@ -355,7 +430,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
       raf=requestAnimationFrame(tick);
     };
     const resume=()=>{lastRead=0;if(!raf)raf=requestAnimationFrame(tick);};
-    const optics=()=>({dof,focus,...model.focusRange()});
+    const optics=()=>({dof,focus,motionBlur,...model.focusRange()});
     const markDirty=()=>{
       if(closed)return;
       model.camera.updateMatrixWorld(true);
@@ -424,6 +499,7 @@ export async function openPathTraceStill({snapshots,settings,width,height,signal
     return {canvas,dispose,
       optics,
       lens:(aperture,plane)=>{dof=aperture;if(plane!==focus){focus=plane;focusPoint=null;}invalidate();},
+      blur:value=>{try{motionBlur=value;onOptics?.(optics());present();}catch(error){fail(error);}},
       resetView:()=>controls.reset(),
       samples:value=>{revision++;tracer.maxSamples=value;resume();},
       save:()=>new Promise((resolve,reject)=>{
