@@ -114,7 +114,8 @@ const VISUALS=[
   [/growth|vines?|coral|organic|roots?|tendrils?|mycel/,'growth'],
   [/sacred|metatron|flower of life|seed of life|geometry/,'sacred'],
   [/graph|network|neural|synapse|connections|web\b|constellations?|nodes/,'graph'],
-  [/lissajous|harmonograph|loops?|figure.?eight|orbits?|spirograph/,'spiral'],
+  [/lissajous|harmonograph|figure.?eight/,'lissajous'],
+  [/loops?|orbits?|spirograph/,'spiral'],
   [/scatter|starfield|\bstars\b|\bdots\b|points|bokeh|snowflakes|\brain\b/,'scatter'],
   [/sine|waveforms?|\bwaves?\b|oscillat|\bsea\b|ocean|river|tides?/,'sine'],
   [/\bcircle|\bring\b|\bround\b|halo|circular|\bsun\b|eclipse/,'circle'],
@@ -198,9 +199,11 @@ export function parse(text){
     const hits=[];for(const [re,mode] of VISUALS){const m=c.match(re);if(m)hits.push([m.index,mode]);}
     hits.sort((a,b)=>a[0]-b[0]);
     // "fluid" vs "sine waves": one visual per clause unless two are clearly named.
-    const modes=[...new Set(hits.map(h=>h[1]))].slice(0,2);
+    let modes=[...new Set(hits.map(h=>h[1]))];
+    if(modes.includes('concentric'))modes=modes.filter(m=>m!=='circle');
+    const selected=modes.slice(0,2);
     const cols=colorWords(c);
-    for(const mode of modes)if(!found.some(f=>f.mode===mode))found.push({mode,colors:modes.length===1&&cols.length?cols:null});
+    for(const mode of selected)if(!found.some(f=>f.mode===mode))found.push({mode,colors:selected.length===1&&cols.length?cols:null});
   }
   // A force word ("swirl", "vortex") is not a separate visual when a simulation is already named.
   let vis=found;if(vis.some(v=>SIM_MODES.includes(v.mode)))vis=vis.filter(v=>!(v.mode==='spiral'&&/swirl|vortex|whirl/.test(t)&&!/spiral|galaxy/.test(t)));
@@ -464,6 +467,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   const r=rng(seed),E=clamp(energy,0,100),explore=1-clamp(match,0,100)/100,roam=!it.raw.trim(),find=t=>g.nodes.find(n=>n.type===t),vis=g.nodes.find(n=>isEngine(n.type)||isImageVisual(n.type)),sound=find('audioIn'),output=find('output');
   if(!vis||!sound||!output)return g;
   const vmode=vis.type==='cloner'?'simcloner':vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
+    curate&&typed&&it.colors&&type==='hue'&&!it.fx.hue||
     image&&VOCAB[type]&&!VOCAB[type].img&&type!=='hue'||[...it.no].some(w=>({bloom:/glow|bloom/,hue:/colou?r|hue/,imageTransform:/zoom|mov|motion/,strobe:/strob|flash/,glitch:/glitch/,mask:/mask/}[type]||new RegExp('^'+type+'$','i')).test(w));
   let dy=Math.max(360,...g.nodes.map(n=>n.y+160)),col=0;
   const wire=(a,out,b,input)=>g.edges.push({from:a.id,out,to:b.id,input}),out=n=>Object.keys(TYPES[n.type].outputs)[0],free=(n,k)=>n&&!g.edges.some(e=>e.to===n.id&&e.input===k);
@@ -513,7 +517,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
       for(const d of it.deformers){if(sim&&!['turbulence','jitter','disorder','flowField'].includes(d.type))continue;const v=VOCAB[d.type];if(v)place(d.type,v.props(r,e,c),v.drive?v.drive(r,e,c):[]);else place(d.type,d.props);}
       for(const f of it.forces)if(forceOK(f)){const v=VOCAB[f.type];place(f.type,v?v.props(r,e,c):f.props,v?.drive?v.drive(r,e,c):[]);}
     }
-    const picks=curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off});
+    const picks=curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off,preview:curate.preview,preferred:curate.preferred});
     curate.picks=[];for(const p of picks)if(place(p.type,p.props,p.drive))curate.picks.push(p.type);
   };
   if(!primary){curated();return g;}
@@ -534,7 +538,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   spent-=reserve;let mask=it.mask;
   // Letters cut away most of a thin, sparse picture and leave a near-black frame; a soft circle keeps it readable (typed words stay).
   if(curate&&!typed&&mask?.kind==='text'&&/^(fractal|growth|scatter|network|graph|linear|constellation|lissajous)$/.test(vis.props.mode))mask={...mask,kind:'circle'};
-  if(!mask&&roam&&r()<.12+explore*.24&&!off('mask'))mask={kind:pick(r,['circle','waveform','text']),text:pick(r,['SOUND','FLOW','NOW'])};
+  if(!mask&&roam&&!curate&&r()<.12+explore*.24&&!off('mask'))mask={kind:pick(r,['circle','waveform','text']),text:pick(r,['SOUND','FLOW','NOW'])};
   if(mask&&!off('mask')&&!find('mask')&&spent+FX_COST.mask+(mask.kind==='text'?FX_COST.plainText:FX_COST.shader)<=budget){spent+=mask.kind==='text'?FX_COST.plainText:FX_COST.shader;
     // Alpha, not opaque black: Composite Mask uses destination-in, while emitters can also mask by luma.
     let m;if(mask.kind==='text')m=make('plainText',{text:mask.text,color:'#ffffff',bounce:12});

@@ -75,7 +75,8 @@ Object.assign(VOCAB,{
 const rigRecent=[];
 export function clonerRig(o={}){
   const r=o.r||rngOf(o.seed),E=Math.max(0,Math.min(100,o.energy??50)),e=E/100;
-  const layout=one(r,['grid','ring','sphere','spiral','helix','scatter','network'].filter(x=>!rigRecent.includes(x)));rigRecent.push(layout);if(rigRecent.length>2)rigRecent.shift();
+  const layout=one(r,['grid','ring','sphere','spiral','helix','scatter','network'].filter(x=>o.preview||!rigRecent.includes(x)));
+  if(!o.preview){rigRecent.push(layout);if(rigRecent.length>2)rigRecent.shift();}
   const C={grid:[I(r,6,9),I(r,4,6),I(r,1,2),I(r,200,250)],linear:[I(r,10,16),1,1,I(r,90,130)],ring:[I(r,14,22),I(r,1,2),1,I(r,260,320)],sphere:[I(r,8,11),I(r,6,8),1,I(r,300,360)],
     spiral:[I(r,30,48),1,1,I(r,220,280)],helix:[I(r,30,48),1,1,I(r,210,260)],scatter:[I(r,30,50),1,1,I(r,200,260)],network:[I(r,8,11),I(r,8,10),I(r,5,8),I(r,700,900)]}[layout];
   const objects=[one(r,['cube','cube','sphere','ico','torus','cylinder','pyramid','frame'])];if(r()<.35)objects.push(one(r,['sphere','cube','ico','cone']));
@@ -109,7 +110,7 @@ function fits(type,ctx){
 function choose(r,ctx,role){
   const list=Object.keys(VOCAB).filter(t=>VOCAB[t].role===role&&fits(t,ctx));if(!list.length)return null;
   const wt=list.map(t=>{const v=VOCAB[t],mid=(v.E[0]+v.E[1])/2,half=(v.E[1]-v.E[0])/2+12,fit=Math.max(.25,1-Math.abs(ctx.E-mid)/half),n=uses.get(t)||0,held=recent.slice(-6).includes(t)?.2:1;
-    return fit*held/(1+.6*n);});
+    return fit*(ctx.preferred.has(t)?2.5:1)*(ctx.preview?1:held/(1+.15*n));});
   let x=r()*wt.reduce((a,b)=>a+b,0),i=0;while(i<list.length-1&&(x-=wt[i])>0)i++;
   return list[i];
 }
@@ -125,10 +126,11 @@ function engineTaken(fx={}){
 export function plan(o={}){
   const r=o.r||rngOf(o.seed),E=Math.max(0,Math.min(100,o.energy??50)),section=o.section&&BUDGET[o.section]?o.section:sectionOf(E),role=o.role||0,e=E/100;
   const mode=o.mode||'circle',sim=SIMS.includes(mode),pre=engineTaken(o.postFx);
-  const ctx={E,section,mode,sim,symmetry:!!o.symmetry&&o.symmetry!=='none',taken:new Set([...(o.have||[]),...[...pre].filter(t=>t[0]!=='@')]),no:o.no||(()=>false)};
+  const ctx={E,section,mode,sim,preview:!!o.preview,preferred:new Set(o.preferred||[]),symmetry:!!o.symmetry&&o.symmetry!=='none',taken:new Set([...(o.have||[]),...[...pre].filter(t=>t[0]!=='@')]),no:o.no||(()=>false)};
   let budget=(BUDGET[section]||3)*(role?.35:1);const out=[],odds=ODDS[section];
   const add=(type)=>{if(!type)return false;const v=VOCAB[type];if(v.w>budget+.05)return false;budget-=v.w;ctx.taken.add(type);
-    out.push({type,role:v.role,img:!!v.img,props:v.props(r,e,ctx),drive:v.drive?v.drive(r,e,ctx):[]});uses.set(type,(uses.get(type)||0)+1);recent.push(type);if(recent.length>24)recent.shift();return true;};
+    out.push({type,role:v.role,img:!!v.img,props:v.props(r,e,ctx),drive:v.drive?v.drive(r,e,ctx):[]});
+    if(!o.preview){uses.set(type,(uses.get(type)||0)+1);recent.push(type);if(recent.length>24)recent.shift();}return true;};
   const has=role=>(o.have||[]).some(t=>VOCAB[t]?.role===role);
   if(role){
     // A supporting layer gets at most one quiet movement (or a nudge for its simulation), sometimes sparkles.
