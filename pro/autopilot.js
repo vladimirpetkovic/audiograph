@@ -467,6 +467,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   const r=rng(seed),E=clamp(energy,0,100),explore=1-clamp(match,0,100)/100,roam=!it.raw.trim(),find=t=>g.nodes.find(n=>n.type===t),vis=g.nodes.find(n=>isEngine(n.type)||isImageVisual(n.type)),sound=find('audioIn'),output=find('output');
   if(!vis||!sound||!output)return g;
   const vmode=vis.type==='cloner'?'simcloner':vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
+    curate&&vis.type==='waveform3d'&&['liquidGlass','tunnel','warpTunnel','kaleido','melt','blur','feedback'].includes(type)&&!it.fx[type]||
     curate&&typed&&it.colors&&type==='hue'&&!it.fx.hue||
     image&&VOCAB[type]&&!VOCAB[type].img&&type!=='hue'||[...it.no].some(w=>({bloom:/glow|bloom/,hue:/colou?r|hue/,imageTransform:/zoom|mov|motion/,strobe:/strob|flash/,glitch:/glitch/,mask:/mask/}[type]||new RegExp('^'+type+'$','i')).test(w));
   let dy=Math.max(360,...g.nodes.map(n=>n.y+160)),col=0;

@@ -28,6 +28,17 @@ const empty=measure(pixels,160,90);assert.equal(assess([empty,empty,empty]).acce
 pixels.fill(255);const white=measure(pixels,160,90);assert.equal(assess([white]).accepted,false);
 for(let y=20;y<70;y++)for(let x=35;x<125;x++){const i=(y*160+x)*4;pixels[i]=30;pixels[i+1]=100;pixels[i+2]=180;}
 const lit=measure(pixels,160,90,'#ffffff');assert(assess([lit],{background:'#ffffff'}).accepted,'Bright-background compositions remain valid');
+pixels.fill(0);
+for(let y=0;y<90;y++)for(let x=0;x<160;x++){
+  const i=(y*160+x)*4,d=Math.hypot(x-80,y-45);
+  if(d<7){pixels[i+1]=255;pixels[i+2]=255;}
+  else if(d>21&&d<23)pixels[i+1]=12;
+  pixels[i+3]=255;
+}
+const blob=measure(pixels,160,90),bad=assess([blob,blob,blob]);
+assert(bad.reasons.includes('undersized')&&bad.reasons.includes('glowing-blob'),'A neon core and barely visible surrounding ring is not a composition');
+assert(assess([blob],{prompt:'small bright orb'}).accepted,'Explicit miniature bright subjects remain possible');
+assert(!plan({seed:22,energy:50,mode:'sphere',postFx:{pfxBloom:12},preview:true}).some(p=>p.type==='bloom'),'Existing glow never receives a second automatic bloom pass');
 const graph={id:'ap-L0',nodes:[{id:'ap-r0'},{id:'ap-r0-n6'}],edges:[{from:'ap-r0',to:'ap-r0-n6'}]};
 assert.equal(slotGraph(graph,3).edges[0].to,'ap-r3-n6');assert.equal(graph.id,'ap-L0');
 console.log('Taste unit checks passed');

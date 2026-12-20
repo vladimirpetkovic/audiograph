@@ -117,7 +117,7 @@ function choose(r,ctx,role){
 // Engine post FX the look already carries (the scenes give each look a bloom, vignette, kaleidoscope…): don't double them.
 function engineTaken(fx={}){
   const t=new Set();if(!fx||fx.enabled===false)return t;
-  if((fx.pfxBloom||0)>24)t.add('bloom');if((fx.pfxVignette||0)>25||(fx.pfxChroma||0)>18)t.add('lens');if((fx.pfxBlurRadial||0)>20)t.add('blur');
+  if((fx.pfxBloom||0)>0||(fx.pfxEdgeGlow||0)>0)t.add('bloom');if((fx.pfxVignette||0)>25||(fx.pfxChroma||0)>18)t.add('lens');if((fx.pfxBlurRadial||0)>20)t.add('blur');
   if((fx.pfxKaleido||0)>10||fx.pfxFracture)t.add('@signature');if((fx.pfxTrails||0)>30||(fx.pfxFeedback||0)>20){t.add('trails');t.add('feedback');}
   return t;
 }

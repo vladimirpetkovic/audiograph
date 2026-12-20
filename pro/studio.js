@@ -240,7 +240,14 @@ function addNode(type,x,y,props={}){
 }
 // Adds a node to a draft layer. A renderer in a layer without Audio or Output gets both, wired up.
 function insertNode(p,g,type,x,y,props={}){
+    const firstObject=type==='waveform3d'&&!p.layers.some(layer=>layer.nodes.some(n=>n.type==='waveform3d'||n.type==='cloner'))&&
+      !g.nodes.some(n=>n.type==='waveform3d'||n.type==='cloner');
     const sel=g.nodes.find(n=>n.id===selected),n=node(type,0,0,type==='waveform3d'?{render:'normal',...props}:props);let visual=n;
+    if(firstObject&&p.settings.camera.zoom===SCENE_CAMERA.zoom&&!p.settings.camera.px&&!p.settings.camera.py){
+      const radius=n.props.size/100*n.props.scale/100*Math.max(n.props.stretchX,n.props.stretchY,n.props.stretchZ)/100*Math.sqrt(3)+
+        Math.hypot(n.props.moveX||0,n.props.moveY||0,n.props.moveZ||0);
+      if(radius>0)p.settings.camera=frameCamera(p.settings.camera,radius,WIDTH/HEIGHT);
+    }
     if(x===undefined){
       if(sel&&isChain(type)&&Object.keys(TYPES[sel.type].outputs).length){
         const out=Object.keys(TYPES[sel.type].outputs)[0],inPort=Object.keys(TYPES[type].inputs)[0],outPort=Object.keys(TYPES[type].outputs)[0];
@@ -3933,6 +3940,14 @@ function viewCam(g){
 function setCam(id,fn){live(st=>{fn(st.settings.camera);});}
 function setView(id,fn){live(st=>{const g=st.layers.find(l=>l.id===id);if(!g)return;const v={...VIEW0,...g.view};fn(v);const c=cleanView(v);if(c)g.view=c;else delete g.view;});}
 let framing=false;
+function rendererRadius(e){
+  const api=e?.w?.__agScene;if(!api)return 0;
+  let radius=api.boundsRadius||0;
+  const origin=api.mapper()?.([0,0,0]);if(origin)radius+=Math.hypot(...origin);
+  if(api.surfaceMesh)for(const point of api.surfaceMesh.verts)radius=Math.max(radius,Math.hypot(...point));
+  if(e.fluid)radius=Math.max(radius,e.fluid.domain*Math.sqrt(3));
+  return radius;
+}
 async function frameScene(){
   if(framing)return false;
   framing=true;
@@ -3947,11 +3962,7 @@ async function frameScene(){
     for(const id of sharedRenderers){
       const e=engines.get(id),api=e?.w?.__agScene;
       if(!api||e.status==='starting')throw Error('3D objects are still loading. Press F again when they appear.');
-      let bound=api.boundsRadius||0;
-      const origin=api.mapper()?.([0,0,0]);
-      if(origin)bound+=Math.hypot(...origin);
-      if(api.surfaceMesh)for(const point of api.surfaceMesh.verts)bound=Math.max(bound,Math.hypot(...point));
-      if(e.fluid)bound=Math.max(bound,e.fluid.domain*Math.sqrt(3));
+      let bound=rendererRadius(e);
       if(e.w.__agParticles3d?.shared){
         const data=await e.w.agSim.particleState(true);
         if(data)for(let i=0;i<data.length;i+=16)if(data[i+8]>0)bound=Math.max(bound,Math.hypot(data[i],data[i+1],data[i+2])+.1);
@@ -5222,7 +5233,9 @@ async function apSelect(w,kind,dur,rebuild){
       });
       const project=validate({...clone(home),mapping:undefined,layers,settings:{...clone(home.settings),resolution:540,background:it.background||home.settings.background}});
       st.roles.forEach((r,i)=>{if(r.fresh)r.layer.prepared.graph=clone(project.layers[i]);});
-      candidates.push({seed,g,st,project});
+      const primary=project.layers[0].nodes.find(n=>n.id===apIds(0).r);
+      const fit3d=st.roles[0].fresh&&['waveform3d','cloner'].includes(primary?.type)&&!/\b(tiny|small|distant|miniature)\b/i.test(prompt);
+      candidates.push({seed,g,st,project,fit3d});
     }
     const {best,receipts}=await apAuditioner.select(candidates,{prompt,background:candidates[0].project.settings.background,audio:{
       freq:Array.from(A.freq),wave:Array.from(A.wave),bands:{...A.bands},live:A.live}},valid);
@@ -5232,6 +5245,7 @@ async function apSelect(w,kind,dur,rebuild){
     apSelecting=false;
     if(!apEnsure())return;
     Object.assign(gen,best.g);
+    if(best.fit3d)state.settings.camera=clone(best.project.settings.camera);
     if(it.background)state.settings.background=it.background;
     apApplyStack(w,best.st,kind,dur);
   }catch(error){
@@ -5533,7 +5547,7 @@ if(AUDITION){
   const release=()=>{for(const e of engines.values())e.dispose();engines.clear();nodeState.clear();fxSlots.clear();
     pruneScenes(new Set());pruneSceneLighting(new Set());dropShaderState(new Set());releaseShaders();};
   window.__agAudition={
-    async render(project,input,valid,yieldFrame){
+    async render(project,input,valid,yieldFrame,fit3d=false){
       if(disposed)throw new DOMException('Audition renderer disposed','AbortError');
       stage='preparing';sampleStep=0;
       release();
@@ -5554,19 +5568,29 @@ if(AUDITION){
       stage='starting engines';
       await Promise.all([...engines.values()].map(e=>e.ready));
       if([...engines.values()].some(e=>e.status==='error'))throw Error('Candidate engine failed to start');
-      for(let step=1;step<=(sim?66:30);step++){
+      if(fit3d)for(const e of engines.values())if(e.w?.__agScene)e.w.__agScene.frameRequested=true;
+      let fitted=!fit3d,firstSample=sim?42:18;const sampleGap=sim?12:6;
+      for(let step=1;samples.length<3&&step<=180;step++){
         stage='sampling';sampleStep=step;
         if(disposed||!valid())throw new DOMException('Audition cancelled','AbortError');
-        const level=step<(sim?43:19)?.7:step<(sim?55:25)?.45:1.1;
+        const level=step<=firstSample?.7:step<=firstSample+sampleGap?.45:1.1;
         audioAt(step,level);drawFrame(step/30,1/30);
-        if(step===(sim?42:18)||step===(sim?54:24)||step===(sim?66:30)){
+        if(!fitted&&step>=6){
+          const radius=Math.max(0,...[...sharedRenderers].map(id=>rendererRadius(engines.get(id))));
+          if(Number.isFinite(radius)&&radius>0){
+            state.settings.camera=frameCamera(state.settings.camera,radius*1.15,WIDTH/HEIGHT);
+            fitted=true;firstSample=Math.max(firstSample,step+12);
+          }
+        }
+        if(fitted&&step>=firstSample&&(step-firstSample)%sampleGap===0){
           if(renderErrors.length)throw Error('Candidate render: '+renderErrors.join(', '));
           ctx.drawImage(preview,0,0,160,90);samples.push(measure(ctx.getImageData(0,0,160,90).data,160,90,project.settings.background));
         }
         // The visible controller schedules frames; browsers throttle timers in an offscreen iframe.
         await yieldFrame(sim?16:8);
       }
-      return samples;
+      if(samples.length!==3)throw Error('Generated 3D geometry did not become ready for framing');
+      return {samples,camera:fit3d?clone(state.settings.camera):null};
       }finally{stage='idle';release();}
     },
     status:()=>({stage,step:sampleStep,engines:[...engines.values()].map(e=>({id:e.id,status:e.status}))}),

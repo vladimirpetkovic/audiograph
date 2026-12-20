@@ -28,8 +28,10 @@ export function directLayer(l,{seed,role=0,explicit=false}={}){
   }
   if(role){l.opacity=role===1?38:24;l.spin*=.55;
     p._height=Math.min(p._height,65);p._thick=Math.min(p._thick,3);p._lines=Math.min(p._lines,240);}
+  const solid=family(l.layout)==='solid';
+  if(solid&&!explicit){p._height=Math.min(p._height,90);p._thick=Math.min(p._thick,2.25);p._lines=Math.min(p._lines,320);}
   const fx=p._postFx;if(fx){
-    fx.pfxBloom=Math.min(fx.pfxBloom||0,role?12:28);fx.pfxEdgeGlow=Math.min(fx.pfxEdgeGlow||0,role?5:12);
+    fx.pfxBloom=Math.min(fx.pfxBloom||0,role?8:solid?12:20);fx.pfxEdgeGlow=Math.min(fx.pfxEdgeGlow||0,role?3:solid?5:8);
     if(role){fx.pfxKaleido=0;fx.pfxFracture=false;fx.pfxFeedback=0;fx.pfxTrails=Math.min(fx.pfxTrails||0,12);}
   }
   l.taste={reference:ref?.name||null,features:ref?.features||[],seed};
@@ -51,31 +53,47 @@ export function slotGraph(graph,k){
 
 export function measure(data,width,height,background='#000000'){
   const bg=[1,3,5].map(i=>parseInt(background.slice(i,i+2),16)||0),N=width*height;
-  const luma=new Float32Array(N);let sum=0,sq=0,lit=0,white=0,edge=0,edges=0,gradient=0,cx=0,cy=0;
+  const luma=new Float32Array(N),strength=new Float32Array(N);let sum=0,sq=0,lit=0,white=0,edge=0,edges=0,gradient=0,cx=0,cy=0,peak=0,power=0,px=0,py=0;
   for(let i=0;i<N;i++){
     const j=i*4,R=data[j],G=data[j+1],B=data[j+2],v=.2126*R+.7152*G+.0722*B;luma[i]=v;sum+=v;sq+=v*v;
-    const fg=Math.max(Math.abs(R-bg[0]),Math.abs(G-bg[1]),Math.abs(B-bg[2]))>18;
+    const d=Math.max(Math.abs(R-bg[0]),Math.abs(G-bg[1]),Math.abs(B-bg[2]));strength[i]=d;peak=Math.max(peak,d);
+    const weight=d*d;power+=weight;px+=(i%width)*weight;py+=Math.floor(i/width)*weight;
+    const fg=d>18;
     if(fg){lit++;cx+=i%width;cy+=Math.floor(i/width);}
     if(R>245&&G>245&&B>245)white++;
     const x=i%width,y=Math.floor(i/width);
     if(x<width*.025||x>=width*.975||y<height*.025||y>=height*.975){edges++;if(fg)edge++;}
     if(x)gradient+=Math.abs(v-luma[i-1]);if(y)gradient+=Math.abs(v-luma[i-width]);
   }
+  let minX=width,minY=height,maxX=-1,maxY=-1,strong=0,clipped=0,core=0;
+  const mx=power?px/power:width/2,my=power?py/power:height/2;
+  for(let i=0;i<N;i++){
+    const x=i%width,y=Math.floor(i/width),d=strength[i];
+    if(Math.hypot(x-mx,y-my)<height*.12)core+=d*d;
+    if(d<=Math.max(18,peak*.2))continue;
+    strong++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+    const j=i*4;if([data[j],data[j+1],data[j+2]].filter(v=>v>240).length>=2)clipped++;
+  }
+  const bw=Math.max(0,maxX-minX+1),bh=Math.max(0,maxY-minY+1);
   const mean=sum/N,contrast=Math.sqrt(Math.max(0,sq/N-mean*mean)),occupancy=lit/N;
   return {mean,contrast,occupancy,white:white/N,edge:edge/edges,detail:gradient/(N*2*255),
-    center:lit?Math.hypot(cx/lit/width-.5,cy/lit/height-.5):1};
+    center:lit?Math.hypot(cx/lit/width-.5,cy/lit/height-.5):1,
+    extent:Math.max(bw,bh)/height,fill:bw*bh?strong/(bw*bh):0,hotspot:power?core/power:0,clipped:strong?clipped/strong:0};
 }
 
 export function assess(samples,{prompt='',background='#000000'}={}){
   if(!samples.length)throw Error('No audition frames were rendered');
   const sparse=/minimal|sparse|quiet|delicate|fine|thin|stars/i.test(prompt),bright=/white|bright|light|snow|silver/i.test(prompt)||background!=='#000000';
+  const small=/\b(tiny|small|distant|miniature)\b/i.test(prompt);
   const reasons=[];
   if(samples.every(s=>s.occupancy<(sparse?.0015:.006)||s.contrast<1.3))reasons.push('empty');
   if(!bright&&samples.some(s=>s.white>.38||s.mean>205))reasons.push('clipped');
   if(samples.every(s=>s.detail>.22)&&! /noise|glitch|chaos|busy/i.test(prompt))reasons.push('overloaded');
-  const scores=samples.map(s=>clamp(s.contrast/45,0,1)*32+clamp(s.occupancy/(sparse?.04:.16),0,1)*25+
-    (1-clamp(s.white/(bright?1:.22),0,1))*20+(1-clamp(s.detail/.18,0,1))*13+
-    (1-clamp(s.center/.55,0,1))*10-(s.edge>.8&&s.occupancy<.25?12:0));
+  if(!small&&samples.filter(s=>s.extent<.4).length>=Math.ceil(samples.length*2/3))reasons.push('undersized');
+  if(!bright&&samples.some(s=>s.hotspot>.72&&s.extent<.6&&s.fill>.5&&s.clipped>.2))reasons.push('glowing-blob');
+  const scores=samples.map(s=>clamp(s.contrast/45,0,1)*20+clamp(s.occupancy/(sparse?.04:.16),0,1)*20+
+    clamp(s.extent/(small?.3:.8),0,1)*25+(1-clamp(Math.max(s.white,s.clipped*.35)/(bright?1:.22),0,1))*15+
+    (1-clamp(s.detail/.18,0,1))*10+(1-clamp(s.center/.55,0,1))*10-(s.edge>.8&&s.occupancy<.25?12:0));
   const score=scores.reduce((a,b)=>a+b,0)/scores.length-Math.max(0,Math.max(...scores)-Math.min(...scores)-25)*.2;
   return {accepted:!reasons.length,score:+score.toFixed(2),reasons,samples};
 }
@@ -108,7 +126,7 @@ export class Auditioner{
       let samples,timer,active=true;
       try{samples=await Promise.race([
         worker.render(copy(c.project),copy(options.audio),()=>active&&serial===this.serial&&valid(),
-          ms=>new Promise(resolve=>setTimeout(resolve,ms))),
+          ms=>new Promise(resolve=>setTimeout(resolve,ms)),c.fit3d),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(new DOMException(
           `Candidate ${c.seed} exceeded the audition budget (${JSON.stringify(worker.status())})`,'TimeoutError')),20000);})
       ]);}
@@ -118,6 +136,7 @@ export class Auditioner{
         receipts.push({seed:c.seed,accepted:false,score:0,reasons:['render-error'],error:error.message,samples:[]});continue;
       }finally{active=false;clearTimeout(timer);}
       if(serial!==this.serial||!valid())throw new DOMException('Audition cancelled','AbortError');
+      if(!Array.isArray(samples)){if(samples.camera)c.project.settings.camera=copy(samples.camera);samples=samples.samples;}
       const quality=assess(samples,options);receipts.push({seed:c.seed,...quality});
       if(quality.accepted&&(!best||quality.score>best.quality.score))best={...c,quality};
     }

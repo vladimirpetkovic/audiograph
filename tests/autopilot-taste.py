@@ -61,7 +61,7 @@ with sync_playwright() as p:
       finally{a.dispose();}
     }""")
     assert rejected["best"]["seed"] == 2
-    assert rejected["receipts"][0]["reasons"] == ["empty"], rejected
+    assert "empty" in rejected["receipts"][0]["reasons"], rejected
     print("Offscreen rejection passed", flush=True)
     before = page.evaluate("pro.getProject()")
     page.evaluate("pro.autopilot.create('red spiral, no glow')")
