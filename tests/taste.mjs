@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import {REFERENCES,directLayer,measure,assess,slotGraph} from '../pro/taste.js';
+import {REFERENCES,directLayer,measure,assess,slotGraph,featureCatalog} from '../pro/taste.js';
 import {Generator} from '../pro/pilot.js';
-import {plan,clonerRig,usage,resetUsage} from '../pro/curator.js';
+import {plan,clonerRig,usage,resetUsage,recordUsage} from '../pro/curator.js';
+import {parse,build,write,BLOCKED_MODES,visualFamily,imageVisualProps,IMAGE_VISUALS,enhance} from '../pro/autopilot.js';
+import {node,validate} from '../pro/graph.js';
 
 assert(REFERENCES.some(r=>r.name==='Doppler'&&r.stroke.thick===7));
 assert(!REFERENCES.some(r=>['Globe','HUD'].includes(r.name)));
@@ -22,6 +24,36 @@ assert.equal(next.roles.filter(r=>r.fresh).length,1,'A phrase evolves one role i
 assert.equal(next.roles[0].fresh,false);
 const constrained=gen.fork(57);constrained.excludedLayouts=['spiral'];constrained.vb={primary:'spiral',layouts:['spiral'],shapes:[],kw:{},hit:{}};
 assert.notEqual(constrained.spec(fake,'groove',false).layout,'spiral');
+for(const text of ['fractal tree','cellular automaton']){
+  assert.throws(()=>build(parse(text)),/excluded from generation/);
+}
+assert.deepEqual(parse('sphere, ocean palette').visuals.map(v=>v.mode),['sphere'],'Palette words do not invent competing visuals');
+assert.deepEqual(parse('harmonograph').visuals.map(v=>v.mode),['lissajous'],'A harmonograph does not also request a graph');
+for(const [,type] of IMAGE_VISUALS)validate({format:'audiograph-pro',version:21,layers:[{id:'test',name:'Test',visible:true,opacity:1,blend:'source-over',nodes:[node(type,0,0,imageVisualProps(type,''))],edges:[]}]});
+validate({format:'audiograph-pro',version:21,layers:build(parse('Lorenz attractor revealed by the waveform'),{seed:4,match:100})});
+const glowing=build(parse('sphere with glow'),{seed:3,match:100})[0],hero=glowing.nodes.find(n=>n.type==='waveform3d');
+hero.props.look={_postFx:{enabled:true,pfxBloom:20,pfxEdgeGlow:5}};
+enhance(glowing,parse('sphere with glow'),{seed:4,curate:{preview:true},typed:false});
+assert.equal(hero.props.look._postFx.pfxBloom,0,'A requested bloom node replaces engine glow rather than stacking it');
+const history=[],families=new Set();
+for(let i=1;i<=60;i++){
+  const text=write({seed:i*997,energy:50,recent:history}),mode=parse(text).visuals[0]?.mode;
+  assert(mode&&!BLOCKED_MODES.includes(mode),text);
+  assert(!history.slice(-3).includes(mode),'Automatic prompts rotate recent subjects');
+  history.push(mode);families.add(visualFamily(mode));
+}
+assert(new Set(history).size>=12&&families.size>=5,'A set spans distinct renderers and visual families');
+const solo=gen.fork(59);solo.vb={primary:'attractor',layouts:['attractor'],shapes:[],kw:{},hit:{}};
+assert.equal(solo.stack(fake,'groove',[]).roles.length,1,'An automatic mathematical hero is not combined with another function');
+const restrained=directLayer({layout:'circle',params:{_height:190,_amplify:1.6,_thick:8,_styleSize:180,_zoom:160},spin:0},{seed:2});
+assert(restrained.params._height<=90&&restrained.params._amplify<=1.05&&restrained.params._zoom<=125);
+const catalog=featureCatalog('polarPlot');
+assert.equal(catalog.nodes[0].parameters.curve.choices[0],'rose');
+assert(!catalog.references.some(r=>r.name==='Fractal'));
+assert.throws(()=>featureCatalog('not-a-feature'),/Unknown/);
+resetUsage();recordUsage(['lens','lens','grade']);
+assert.deepEqual(usage(),{lens:2,grade:1});const beforeUsage=usage();
+plan({seed:22,preview:true});assert.deepEqual(usage(),beforeUsage,'Auditions read committed feature history without modifying it');
 const pixels=new Uint8ClampedArray(160*90*4);
 for(let i=3;i<pixels.length;i+=4)pixels[i]=255;
 const empty=measure(pixels,160,90);assert.equal(assess([empty,empty,empty]).accepted,false);

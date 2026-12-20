@@ -1,18 +1,30 @@
 import {SCENES} from './scenes.js';
-import {rng} from './autopilot.js';
+import {rng,BLOCKED_MODES,visualFamily} from './autopilot.js';
+import {TYPES} from './graph.js';
+import {SCENES as RECIPES} from './pilot.js';
 
-const RETIRED=new Set(['Globe','HUD']);
+const RETIRED=new Set(['Globe','HUD','Fractal']);
 const copy=x=>structuredClone(x),clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const family=m=>/sim/.test(m)?'simulation':/sphere|dna|tetrahedron|knot|torus|cube|ico|pyramid|frame|cone|cylinder/.test(m)?'solid':
-  /linear|sine|oscilloscope|radar|techLines|cellular/.test(m)?'signal':'radial';
+const family=visualFamily;
 // Read the hand-authored graphs, not their assets or renderer-specific saved code.
 export const REFERENCES=SCENES.filter(([name])=>!RETIRED.has(name)).flatMap(([name,layers])=>layers.flatMap(g=>
-  g.nodes.filter(n=>['waveform2d','waveform3d','gpuParticles','cloner'].includes(n.type)).map(n=>({
+  g.nodes.filter(n=>['waveform2d','waveform3d','gpuParticles','cloner'].includes(n.type)&&!BLOCKED_MODES.includes(n.props.mode)).map(n=>({
     name,mode:n.type==='cloner'?'simcloner':n.props.mode,family:family(n.type==='cloner'?'simcloner':n.props.mode),stroke:Object.fromEntries(
       ['lineShape','styleSize','outline','outlineStyle','outlineOpacity','outlineWeight','density','height','thick'].filter(k=>n.props[k]!==undefined).map(k=>[k,n.props[k]])),
     colors:g.nodes.find(n=>n.type==='palette')?.props.stops?.map(s=>s.c),
     features:[...new Set(g.nodes.map(n=>n.type))].filter(t=>!['audioIn','output','palette','waveform2d','waveform3d','gpuParticles','spin','spectrum'].includes(t))
   }))));
+
+export function featureCatalog(type){
+  if(type&&!TYPES[type])throw Error('Unknown Audiograph feature: '+type);
+  return {blocked:BLOCKED_MODES.slice(),rules:['One hero visual; automatic mathematical visuals stay solo',
+    'Different families for supporting layers; one signature effect; smoothed audio drives',
+    'Commit novelty history only for selected candidates; preserve explicit user intent'],
+    nodes:Object.entries(TYPES).filter(([id])=>!type||id===type).map(([id,t])=>({id,label:t.label,description:t.description,
+      inputs:t.inputs,outputs:t.outputs,parameters:Object.fromEntries(Object.entries(t.props||{}).map(([key,p])=>[key,{
+        kind:p.kind,label:p.label,default:copy(p.value),...(p.kind==='number'?{min:p.min,max:p.max,step:p.step}:{}),...(p.choices?{choices:copy(p.choices)}:{})}]))})),
+    recipes:copy(RECIPES),references:copy(REFERENCES)};
+}
 
 export function directLayer(l,{seed,role=0,explicit=false}={}){
   const r=rng(seed),refs=REFERENCES.filter(x=>x.mode===l.layout);
@@ -30,6 +42,14 @@ export function directLayer(l,{seed,role=0,explicit=false}={}){
     p._height=Math.min(p._height,65);p._thick=Math.min(p._thick,3);p._lines=Math.min(p._lines,240);}
   const solid=family(l.layout)==='solid';
   if(solid&&!explicit){p._height=Math.min(p._height,90);p._thick=Math.min(p._thick,2.25);p._lines=Math.min(p._lines,320);}
+  if(!solid&&!explicit&&!/sim/.test(l.layout)){
+    p._height=Math.min(p._height,role?55:90);p._amplify=Math.min(p._amplify,1.05);
+    p._thick=Math.min(p._thick,role?2.5:4);p._styleSize=Math.min(p._styleSize||100,120);p._lines=Math.min(p._lines,380);
+    p._outlineWeight=Math.min(p._outlineWeight||1.5,2.5);
+    if(/^(circle|concentric|spiral|phyllotaxis|sacred)$/.test(l.layout))p._zoom=Math.min(p._zoom,125);
+  }
+  if(family(l.layout)==='math'&&!explicit)Object.assign(p,{_lineShape:'straight',_showOutline:true,_outlineStyle:'connected',
+    _outlineWeight:1.5,_outlineOpacity:55,_thick:1.5,_height:Math.min(p._height,45),_lines:Math.min(p._lines,260)});
   const fx=p._postFx;if(fx){
     fx.pfxBloom=Math.min(fx.pfxBloom||0,role?8:solid?12:20);fx.pfxEdgeGlow=Math.min(fx.pfxEdgeGlow||0,role?3:solid?5:8);
     if(role){fx.pfxKaleido=0;fx.pfxFracture=false;fx.pfxFeedback=0;fx.pfxTrails=Math.min(fx.pfxTrails||0,12);}
@@ -126,7 +146,7 @@ export class Auditioner{
       let samples,timer,active=true;
       try{samples=await Promise.race([
         worker.render(copy(c.project),copy(options.audio),()=>active&&serial===this.serial&&valid(),
-          ms=>new Promise(resolve=>setTimeout(resolve,ms)),c.fit3d),
+          ms=>new Promise(resolve=>setTimeout(resolve,Math.max(24,ms))),c.fit3d),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(new DOMException(
           `Candidate ${c.seed} exceeded the audition budget (${JSON.stringify(worker.status())})`,'TimeoutError')),20000);})
       ]);}
@@ -137,7 +157,11 @@ export class Auditioner{
       }finally{active=false;clearTimeout(timer);}
       if(serial!==this.serial||!valid())throw new DOMException('Audition cancelled','AbortError');
       if(!Array.isArray(samples)){if(samples.camera)c.project.settings.camera=copy(samples.camera);samples=samples.samples;}
-      const quality=assess(samples,options);receipts.push({seed:c.seed,...quality});
+      const quality=assess(samples,options);
+      const mode=c.st?.roles[0]?.layer.layout,hist=options.recent||[];
+      const penalty=mode?(hist.slice(-4).includes(mode)?18:hist.slice(-2).some(m=>visualFamily(m)===visualFamily(mode))?8:0):0;
+      quality.visualScore=quality.score;quality.score=+(quality.score-penalty).toFixed(2);quality.noveltyPenalty=penalty;
+      receipts.push({seed:c.seed,...quality});
       if(quality.accepted&&(!best||quality.score>best.quality.score))best={...c,quality};
     }
     if(!best&&receipts.every(r=>r.error))throw Error(receipts.map(r=>r.error).join('; '));

@@ -35,9 +35,9 @@ import qrcode from './vendor/qrcode.js';
 import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
-import {Auditioner,directLayer,canonicalGraph,slotGraph,measure} from './taste.js';
+import {Auditioner,directLayer,canonicalGraph,slotGraph,measure,featureCatalog} from './taste.js';
 const AUDITION=new URLSearchParams(location.search).has('audition');
-import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
+import {WORDS as CURATOR_WORDS,clonerRig,recordUsage} from './curator.js';
 import {SCENES,SCENE_FILES} from './scenes.js?v=echo-v1';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
@@ -1927,6 +1927,7 @@ function drawFrame(time,dt){
   else blackout.level+=((blackout.on?1:0)-blackout.level)*Math.min(1,dt*8);if(blackout.level<.002&&!blackout.on)blackout.level=0;
   if(blackout.level>0){previewCtx.globalAlpha=Math.min(1,blackout.level*1.02);previewCtx.globalCompositeOperation='source-over';previewCtx.fillStyle='#000';previewCtx.fillRect(0,0,WIDTH,HEIGHT);previewCtx.globalAlpha=1;}
   frame++;
+  if(AUDITION)return;
   if(objectGizmo.tool&&!mapMode)renderOverlay();
   if(frame%2===0){drawSpectrum();showAutoKnobs();showMapAutoKnobs();if(remote.links.size&&performance.now()-remote.sent>1000)remoteSend();}
   if(frame%4===0)updatePalettePreview();
@@ -3541,12 +3542,12 @@ $('exportDialog').addEventListener('cancel',e=>{if(exporting)e.preventDefault();
 let recorder=null,chunks=[],recordStarting=false;
 let preferredResolution=540;
 function syncSceneResolution(){
-  const height=state.settings?.resolution??preferredResolution;
+  const height=(state.settings?.resolution??preferredResolution)*(AUDITION?.5:1);
   if(!recorder&&!recordStarting&&!exporting&&height!==HEIGHT)changeResolution(height);
 }
 function changeResolution(height){
   if(recorder)throw Error('Stop recording before changing resolution');
-  setRenderResolution(height);
+  setRenderResolution(height,{audition:AUDITION});
   const temp=document.createElement('canvas'),ctx=temp.getContext('2d');
   const canvases=new Set([preview,program,fadeCv,...surfaces.values(),...mapped.values(),...layerImages.values(),...mappingLayerImages.values()]);
   for(const s of nodeState.values())if(s.c instanceof HTMLCanvasElement)canvases.add(s.c);
@@ -4912,6 +4913,7 @@ function remoteState(){const ss=(state.mapping?.surfaces||[]).filter(s=>s.kind==
     studio:{live:ap.live,section:ap.live?AP_SECTION[pilot.section]||'':'',last:ap.last||'',prompt:ap.prompt||''},examples:autopilot.EXAMPLES.slice(0,6)};}
 function remoteSend(){if(!remote.links.size)return;const m=remoteState();remote.sent=performance.now();for(const L of remote.links)L.send(m);}
 function remoteDo(m){const ss=()=>(state.mapping?.surfaces||[]).filter(s=>s.kind==='3d');
+  if(m.t==='state')return;
   if(m.t==='master')remote.master=Math.min(1,Math.max(0,+m.v||0));
   else if(m.t==='black'){remote.black=!!m.on;message(remote.black?'Blackout':'Blackout off');}
   else if(m.t==='tap')clockTap();
@@ -4923,7 +4925,7 @@ function remoteDo(m){const ss=()=>(state.mapping?.surfaces||[]).filter(s=>s.kind
   else if(m.t==='cue'&&Number.isInteger(m.i))launchCue(m.i);
   remoteSend();}
 function remoteAdd(L){L.onmessage=remoteDo;remote.links.add(L);}
-try{remote.local=localLink();remoteAdd(remote.local);}catch{}
+if(!AUDITION)try{remote.local=localLink();remoteAdd(remote.local);}catch{}
 // Every surface's opacity times the remote's Master (0 while Blacked out).
 const remoteDim=m=>remote.black||remote.master<1?{...m,surfaces:m.surfaces.map(s=>({...s,opacity:s.opacity*(remote.black?0:remote.master)}))}:m;
 function launchCue(i){const ss=(state.mapping?.surfaces||[]).filter(s=>s.kind==='3d'&&s.cues?.[i]);if(!ss.length)return false;cueLast=i;
@@ -5107,6 +5109,14 @@ function apDecorate(g,k,role,rig,seed,preferred=[]){
     const link=g.edges.find(e=>e.from===rr.id&&e.out==='shape');let prev=rr;
     rig.chain.forEach(([type,props],i)=>{const n=add(type,props,40+i*60,-150);g.edges.push({from:prev.id,out:'shape',to:n.id,input:'shape'});prev=n;});
     if(link)link.from=prev.id;}
+  if(rr.type==='waveform3d'&&!/\b(wireframe|wire|lines|outline|points)\b/i.test(prompt)&&autopilot.rng(seed)()<.45){
+    rr.props.render='normal';let prev=rr;const link=g.edges.find(e=>e.from===rr.id&&e.out==='shape');
+    for(const [type,props] of [['light',{key:125,ambient:100,shadow:30}],['material',{display:'solid',shading:'smooth',roughness:40,metallic:25,emission:0,surface:'palette',edges:'palette'}]]){
+      const n={...node(type,rr.x+100,rr.y+180+g.nodes.length*8,props),id:`${id.r}-${type}${g.nodes.length}`};
+      g.nodes.push(n);g.edges.push({from:prev.id,out:'shape',to:n.id,input:'shape'});prev=n;
+    }
+    if(link)link.from=prev.id;
+  }
   // The Curator treats every layer of the stack: the base gets its motion, signature effect and finish, supports a quiet movement.
   const cur={section:apSection,role,preview:true,preferred};
   autopilot.enhance(g,autopilot.parse(prompt),{seed,energy:apEnergy,match:ap.match,primary:role===0,curate:cur,typed:!ap.write});
@@ -5204,14 +5214,15 @@ async function apSelect(w,kind,dur,rebuild){
   apSelecting=true;apQuality={status:'auditioning'};apStatus(true);
   try{
     const cur=apIsSlots()?apActive():[],it=autopilot.parse(prompt),candidates=[],base=crypto.getRandomValues(new Uint32Array(1))[0];
+    autopilot.assertGeneratable(it);
     for(let i=0;i<3;i++){
       const seed=(base+i*2654435761)>>>0,g=gen.fork(seed);
       g.excludedLayouts=[...it.no].flatMap(word=>/particle|spark/.test(word)?['simparticles']:
         /fluid|liquid/.test(word)?['simfluid','simfluid3d']:/smoke|fog/.test(word)?['simsmoke']:
         /clon|cube|voxel/.test(word)?['simcloner','cube']:[word]);
-      g.intentLayouts=it.visuals.map(v=>v.mode);
+      g.intentLayouts=(ap.write?it.visuals.slice(0,1):it.visuals).map(v=>v.mode);
       if(g.vb&&it.visuals.length){g.vb.layouts=g.intentLayouts.slice();g.vb.primary=g.intentLayouts[0];}
-      if(it.layers||it.visuals.length>1)g.layers=String(it.layers||it.visuals.length);
+      if(it.layers||!ap.write&&it.visuals.length>1)g.layers=String(it.layers||it.visuals.length);
       const st=g.stack(w,kind,rebuild?[]:cur.map(k=>clone(apSlots[k].layer)));
       for(const [role,r] of st.roles.entries()){
         const l=r.layer;
@@ -5237,7 +5248,7 @@ async function apSelect(w,kind,dur,rebuild){
       const fit3d=st.roles[0].fresh&&['waveform3d','cloner'].includes(primary?.type)&&!/\b(tiny|small|distant|miniature)\b/i.test(prompt);
       candidates.push({seed,g,st,project,fit3d});
     }
-    const {best,receipts}=await apAuditioner.select(candidates,{prompt,background:candidates[0].project.settings.background,audio:{
+    const {best,receipts}=await apAuditioner.select(candidates,{prompt,recent:gen.primaryHist,background:candidates[0].project.settings.background,audio:{
       freq:Array.from(A.freq),wave:Array.from(A.wave),bands:{...A.bands},live:A.live}},valid);
     if(!valid())return;
     apQuality={status:best?'selected':'rejected',seed:best?.seed,score:best?.quality.score,receipts};
@@ -5245,6 +5256,7 @@ async function apSelect(w,kind,dur,rebuild){
     apSelecting=false;
     if(!apEnsure())return;
     Object.assign(gen,best.g);
+    recordUsage(best.st.roles.filter(r=>r.fresh).flatMap(r=>r.layer.prepared.curated));
     if(best.fit3d)state.settings.camera=clone(best.project.settings.camera);
     if(it.background)state.settings.background=it.background;
     apApplyStack(w,best.st,kind,dur);
@@ -5274,7 +5286,7 @@ function apChange(kind,dur=durFor(kind,ap.every),changes=ap.changes,force=false,
   if(apTrans&&!force&&!apWant){apPending=kind;if(kind==='drop'){apTrans.fast=true;apTrans.later=null;}return;}
   apWant=null;apPending=null;
   pilot.since=0;gen.section=pilot.section==='waiting'?'groove':pilot.section;gen.match=ap.match;gen.layers=String(ap.layers);apEnergy=gen.energy(kind);apSection=kind==='phrase'?gen.section:kind;if(!['calm','groove','build','drop'].includes(apSection))apSection='groove';
-  if(ap.write){let t='';for(let i=0;i<6;i++){t=autopilot.write({energy:gen.energy(kind),seed:(Math.random()*1e9)|0,prev:ap.prompt,keep:ap.match/200});if(t!==ap.prompt)break;}
+  if(ap.write){let t='';for(let i=0;i<6;i++){t=autopilot.write({energy:gen.energy(kind),seed:(Math.random()*1e9)|0,prev:ap.prompt,keep:kind==='phrase'?ap.match/300:0,recent:gen.primaryHist});if(t!==ap.prompt)break;}
     ap.prompt=t;apSave();apShowPrompt();}
   if(apVibeFor!==ap.prompt){gen.setVibe(w,ap.prompt);apVibeFor=ap.prompt;}
   let summary;
@@ -5322,17 +5334,17 @@ function apExposure(dt){
   const sparse=lit<n*.06&&lv<10&&pilot.section!=='waiting';apThin=sparse?apThin+1:0;
   if(apThin>=2){apThin=0;
     if(apBoosts<2){apBoosts++;for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=apNode(k,'p');if(!g||!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
-      if(typeof r.props.thick==='number')apTween(g,r,'thick',Math.min(8,Math.round(Math.max(r.props.thick*1.7,2.5)*4)/4),1.2);
-      if(typeof r.props.density==='number')apTween(g,r,'density',Math.min(800,Math.round(r.props.density*1.35/10)*10),1.2);
+      if(typeof r.props.thick==='number')apTween(g,r,'thick',Math.min(4,Math.round(Math.max(r.props.thick*1.25,2)*4)/4),1.2);
+      if(typeof r.props.density==='number')apTween(g,r,'density',Math.min(380,Math.round(r.props.density*1.15/10)*10),1.2);
       if(pl&&pl.props.fade<1)apTween(g,pl,'fade',1,1.2);
-      if(typeof r.props.sensitivity==='number')apTween(g,r,'sensitivity',Math.min(200,r.props.sensitivity+30),1.2);}}
+      if(typeof r.props.sensitivity==='number')apTween(g,r,'sensitivity',Math.min(110,r.props.sensitivity+10),1.2);}}
     else{apBoosts=0;apChange(apKind(),2,'everything',true,true);return;}}
   // Badly blown out (a white sim filling the frame): ease the layers back, 10% a second, never below 55%.
   if(lv>100||clip/n>.25)for(const k of ks){const g=apLayer(k);if(g&&g.opacity>.55)g.opacity=Math.max(.55,Math.round(g.opacity*90)/100);}
   apDim=lv<1.5?Math.max(0,apDim)+1:lv>45||hot?Math.min(0,apDim)-1:0;
   if(Math.abs(apDim)<2)return;const up=apDim>0;apDim=0;
   for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=apNode(k,'p');if(!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
-    if('sensitivity' in TYPES[r.type].props){const v=+r.props.sensitivity||100,to=Math.max(up?v:Math.min(v,80),Math.min(200,v+(up?25:-20)));if(to!==v)apTween(g,r,'sensitivity',to,1.5);}
+    if('sensitivity' in TYPES[r.type].props){const v=+r.props.sensitivity||100,to=Math.max(up?v:Math.min(v,80),Math.min(110,v+(up?10:-20)));if(to!==v)apTween(g,r,'sensitivity',to,1.5);}
     if(up&&pl&&pl.props.fade<1)apTween(g,pl,'fade',Math.min(1,Math.round((pl.props.fade+.25)*20)/20),1.5);}
 }
 function apEnrich(ks){
@@ -5346,7 +5358,7 @@ function apShowPrompt(){const ta=document.querySelector('[data-property=apPrompt
 const apKind=()=>({waiting:'groove',drop:'phrase'})[pilot.section]||pilot.section;
 // Describe → a new Everything stack now (whether Autopilot runs or not).
 function apCreate(prompt=ap.prompt){
-  apCancelSelection();
+  if(apSelecting)apCancelSelection();
   tm.playing=false;
   ap.prompt=String(prompt||'');apVibeFor=null;
   if(ap.changes!=='everything'&&!apIsSlots())ap.changes='everything';
@@ -5526,7 +5538,7 @@ window.pro={
   setSceneCamera:value=>editScene('camera',{...state.settings.camera,...value},'Updated scene camera'),
   stats:()=>({frame,paused,active,rigid:rigidWorld.stats(),blends:Object.fromEntries(state.layers.map(g=>[g.id,g.blend==="source-over"&&layerBlend.get(g.id)||g.blend])),mapRes:mapLoad.res,selected,errors:[...renderErrors],bands:{...A.bands},beat:A.beat,live:A.live,audio:{state:audio.context?.state||null,monitor:audio.monitor?.gain.value??null,input:audio.source?"file":audio.live?.kind||null},engines:Object.fromEntries([...engines].map(([id,e])=>[id,e.stats()]))}),
   mapMode:on=>{setMapMode(on);return mapMode;},workspace:w=>{if(w)setWorkspace(w);return workspace;},
-  dissolve:on=>{dissolveOn=!!on;if(!on)fade=null;return dissolveOn;},autopilot:{examples:autopilot.EXAMPLES,write:o=>autopilot.write(o),parse:t=>autopilot.parse(t),read:t=>{const w=apWin();return w?vibeText(readVibe(w,t)):null;},create:t=>apCreate(t),
+  dissolve:on=>{dissolveOn=!!on;if(!on)fade=null;return dissolveOn;},autopilot:{catalog:type=>featureCatalog(type),examples:autopilot.EXAMPLES,write:o=>autopilot.write(o),parse:t=>autopilot.parse(t),read:t=>{const w=apWin();return w?vibeText(readVibe(w,t)):null;},create:t=>apCreate(t),
     change:(k,dur)=>apChange(k||'phrase',dur,ap.changes,true),scene:(id,k='groove')=>{gen.force=id;return apChange(k,1,'everything',true,true);},scenes:()=>AP_SCENES.map(x=>x.id),start:()=>apStart(),stop:()=>apStop(),
     settings:o=>{const {live,...rest}=o||{};if(Object.keys(rest).length)apCancelSelection();Object.assign(ap,rest);if(live===true&&!ap.live)apStart();else if(live===false)apStop();apSave();if(workspace==='auto')renderAutoPanel();return {prompt:ap.prompt,changes:ap.changes,layers:ap.layers,every:ap.every,match:ap.match,trigger:ap.trigger,level:ap.level,gap:ap.gap,live:ap.live,hold:ap.hold,write:ap.write};},
     status:()=>({section:pilot.section,level:pilot.level,since:pilot.since,changes:apCount,tweens:apTweens.size,last:ap.last,live:ap.live,prompt:ap.prompt,fading:!!apTrans,warming:apBusy(),auditioning:apSelecting,quality:clone(apQuality),slots:apSlots.map((s,k)=>({role:s.role,layout:s.layer?.layout||null,opacity:apLayer(k)?.opacity??null}))})},cameraImport:parseCamera,mapping3d:map3d,mapping:()=>clone(curMap()),selectSurface:id=>{mapSel=id;mapPt=-1;renderMapPanel();renderOverlay();},
@@ -5551,10 +5563,12 @@ if(AUDITION){
       if(disposed)throw new DOMException('Audition renderer disposed','AbortError');
       stage='preparing';sampleStep=0;
       release();
-      dissolveOn=false;fade=null;importProject(project);paused=false;ap.live=false;
+      dissolveOn=false;fade=null;state=validate(project);history.length=future.length=0;
+      collisionMeshes.clear();groundPlacements.clear();rigidWorld.reset();sceneMotion.phase=0;sceneMotion.motion=state.settings.camera.motion;
+      active=state.layers[0].id;selected=null;reconcile();paused=false;ap.live=false;
       try{
       const hasSignal=input.freq.some(v=>v>0),samples=[],sim=project.layers.some(g=>g.nodes.some(n=>n.type==='gpuParticles'||n.type==='cloner'));
-      const audioAt=(step,level)=>{
+      const audioAt=(step,level,peak=false)=>{
         const pulse=.65+.35*Math.sin(step*.23);
         for(let i=0;i<A.freq.length;i++)A.freq[i]=hasSignal?Math.min(255,(input.freq[i]||0)*level):
           Math.round(90*level*pulse*Math.exp(-i/180)*(1+.35*Math.sin(i*.13)));
@@ -5562,6 +5576,10 @@ if(AUDITION){
           Math.sin(i*.055+step*.12)*.28*level+Math.sin(i*.13)*.08*level;
         A.bands=hasSignal?Object.fromEntries(Object.entries(input.bands).map(([k,v])=>[k,v*level])):
           {bass:.28*level*pulse,mids:.2*level,high:.13*level,full:.23*level};
+        if(peak){
+          for(let i=0;i<A.freq.length;i++)A.freq[i]=Math.max(A.freq[i],Math.round(235*Math.exp(-i/210)));
+          for(const [k,v] of Object.entries({bass:.75,mids:.55,high:.35,full:.62}))A.bands[k]=Math.max(A.bands[k]||0,v);
+        }
         A.live=hasSignal||input.live;A.beatPulse=step%15===0?1:0;A.avg=A.bands.full;A.beat=step%15===0?1:0;
       };
       audioAt(0,.8);drawFrame(0,1/30);
@@ -5569,12 +5587,13 @@ if(AUDITION){
       await Promise.all([...engines.values()].map(e=>e.ready));
       if([...engines.values()].some(e=>e.status==='error'))throw Error('Candidate engine failed to start');
       if(fit3d)for(const e of engines.values())if(e.w?.__agScene)e.w.__agScene.frameRequested=true;
-      let fitted=!fit3d,firstSample=sim?42:18;const sampleGap=sim?12:6;
+      const progressive=!sim&&project.layers.some(g=>g.nodes.some(n=>n.type==='techLines'||n.type==='epicycles')),frameDt=progressive?.1:1/30;
+      let fitted=!fit3d,firstSample=progressive||sim?42:18;const sampleGap=progressive||sim?12:6;
       for(let step=1;samples.length<3&&step<=180;step++){
         stage='sampling';sampleStep=step;
         if(disposed||!valid())throw new DOMException('Audition cancelled','AbortError');
         const level=step<=firstSample?.7:step<=firstSample+sampleGap?.45:1.1;
-        audioAt(step,level);drawFrame(step/30,1/30);
+        audioAt(step,level,step>firstSample+sampleGap);drawFrame(step*frameDt,frameDt);
         if(!fitted&&step>=6){
           const radius=Math.max(0,...[...sharedRenderers].map(id=>rendererRadius(engines.get(id))));
           if(Number.isFinite(radius)&&radius>0){

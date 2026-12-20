@@ -97,6 +97,10 @@ const ODDS={calm:{signature:.5,texture:.1,accent:.25,colour:.35,punct:0,finish:.
 const uses=new Map(),recent=[];
 export function usage(){return Object.fromEntries(uses);}
 export function resetUsage(){uses.clear();recent.length=0;}
+export function recordUsage(types){
+  for(const type of types){if(!VOCAB[type])throw Error('Unknown curated feature: '+type);
+    uses.set(type,(uses.get(type)||0)+1);recent.push(type);if(recent.length>24)recent.shift();}
+}
 const sectionOf=E=>E<35?'calm':E<62?'groove':E<84?'build':'drop';
 function fits(type,ctx){
   const v=VOCAB[type];if(!v)return false;
@@ -110,7 +114,7 @@ function fits(type,ctx){
 function choose(r,ctx,role){
   const list=Object.keys(VOCAB).filter(t=>VOCAB[t].role===role&&fits(t,ctx));if(!list.length)return null;
   const wt=list.map(t=>{const v=VOCAB[t],mid=(v.E[0]+v.E[1])/2,half=(v.E[1]-v.E[0])/2+12,fit=Math.max(.25,1-Math.abs(ctx.E-mid)/half),n=uses.get(t)||0,held=recent.slice(-6).includes(t)?.2:1;
-    return fit*(ctx.preferred.has(t)?2.5:1)*(ctx.preview?1:held/(1+.15*n));});
+    return fit*(ctx.preferred.has(t)?2.5:1)*held/(1+.15*n);});
   let x=r()*wt.reduce((a,b)=>a+b,0),i=0;while(i<list.length-1&&(x-=wt[i])>0)i++;
   return list[i];
 }

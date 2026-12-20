@@ -244,8 +244,8 @@ async function engineSource() {
 }
 export let WIDTH=960,HEIGHT=540;
 export const BINS=2048;
-export function setRenderResolution(height){
-  if(![540,720,1080,1440,2160].includes(height))throw Error('Unsupported output resolution');
+export function setRenderResolution(height,{audition=false}={}){
+  if(![540,720,1080,1440,2160].includes(height)&&!(audition&&height===270))throw Error('Unsupported output resolution');
   HEIGHT=height;WIDTH=height*16/9;
 }
 // A small preview of a loaded picture or video frame for the inspector.

@@ -6,6 +6,13 @@ import {plan as curatePlan,VOCAB} from './curator.js';
 // ---------- small helpers ----------
 export function rng(seed=Date.now()){let s=(seed>>>0)||1;return ()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return ((s>>>0)%100000)/100000;};}
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+export const BLOCKED_MODES=['fractal','cellular'];
+export function assertGeneratable(it){
+  if(it.visuals.some(v=>BLOCKED_MODES.includes(v.mode)))throw Error('Fractal and Cellular Automaton are excluded from generation');
+}
+export const visualFamily=mode=>SIM_MODES.includes(mode)?'simulation':/^(sphere|tetrahedron|dna|knot|torus|cube|ico|pyramid|frame|cone|cylinder)$/.test(mode)?'solid':
+  /^(attractor|epicycles|polarPlot|lissajous|harmonic|rose|spiro)$/.test(mode)?'math':
+  /^(linear|sine|oscilloscope|radar|techLines)$/.test(mode)?'signal':/^(graph|scatter|growth|terrain)$/.test(mode)?'field':'radial';
 const pick=(r,a)=>a[Math.floor(r()*a.length)%a.length];
 const typeOf=mode=>mode==='simcloner'?'cloner':isImageVisual(mode)?mode:Object.keys(MODES).find(t=>MODES[t].some(m=>m[0]===mode));
 const label=mode=>{for(const t of Object.keys(MODES))for(const [m,l] of MODES[t])if(m===mode)return l;return isImageVisual(mode)?TYPES[mode].label:mode;};
@@ -59,10 +66,14 @@ export const IMAGE_VISUALS=[
 ];
 export const isImageVisual=mode=>IMAGE_VISUALS.some(([,id])=>id===mode);
 export function imageVisualProps(mode,text){
-  const props={hud:false};
+  const props={hud:/\b(hud|readouts|equations)\b/i.test(text)};
+  if(mode==='polarPlot')Object.assign(props,{grid:/\bgrid\b/i.test(text),echoes:2,swell:25,morph:20,spin:4});
+  if(mode==='oscilloscope')Object.assign(props,{grid:/\bgrid\b/i.test(text),mode:/\b(phase|xy)\b/i.test(text)?'xy':'yt',gain:3,size:85});
+  if(mode==='techLines')Object.assign(props,{labels:0,grid:36,reach:65,turns:12,speed:45,boost:65,minRun:3,line:2.5,flash:0});
+  if(mode==='epicycles')Object.assign(props,{size:90,speed:.45,boost:60,jolt:12,wobble:20,circles:24});
   if(mode==='attractor'){
     const system=text.toLowerCase().match(/\b(lorenz|aizawa|thomas|halvorsen|dadras|rössler|rossler)\b/)?.[1];
-    Object.assign(props,{count:1700,probes:0,morph:35,...(system&&{system:system.replace('ö','o')})});
+    Object.assign(props,{count:1200,res:1,trail:45,probes:0,morph:30,vibrate:0,kick:12,boost:45,spinBoost:20,...(system&&{system:system.replace('ö','o')})});
   }
   if(mode==='cellular'){const rule=text.match(/\brule (30|90|110)\b/i)?.[1];if(rule)Object.assign(props,{mode:'rule',rule:+rule});}
   return props;
@@ -113,7 +124,7 @@ const VISUALS=[
   [/fractal|tree|branch(es|ing)?/,'fractal'],
   [/growth|vines?|coral|organic|roots?|tendrils?|mycel/,'growth'],
   [/sacred|metatron|flower of life|seed of life|geometry/,'sacred'],
-  [/graph|network|neural|synapse|connections|web\b|constellations?|nodes/,'graph'],
+  [/\bgraph\b|network|neural|synapse|connections|web\b|constellations?|nodes/,'graph'],
   [/lissajous|harmonograph|figure.?eight/,'lissajous'],
   [/loops?|orbits?|spirograph/,'spiral'],
   [/scatter|starfield|\bstars\b|\bdots\b|points|bokeh|snowflakes|\brain\b/,'scatter'],
@@ -160,21 +171,27 @@ export {EXAMPLES};
 // Writes a new description in words parse() understands, matched to the energy of the music (0–100).
 // `keep` (0–1) reuses the subject of the previous prompt so a song's looks feel related.
 const W_MOOD=[['slow dreamy','calm','gentle floating','serene','soft ambient'],['groovy','playful','bouncy','upbeat','funky'],['intense','explosive','wild','energetic','chaotic']];
-const W_SUBJECT=[['ink fluid','fireflies','liquid metal','sand','mandala','sacred geometry','waves','starfield','rings','sphere','dna helix','crystal','sand dunes','landscape','vines'],
-  ['particles','fluid','spiral','rings','flower','neural network','fractal tree','terrain','knot','torus','birds','vines','circle','pyramid','icosphere','harmonograph','sand'],
-  ['particles','fluid','spiral','liquid metal','spectrum bars','tunnel','sphere','cube','knot','fireworks','swarm','sacred geometry','pyramid','portal frame','crystal']];
+const W_SUBJECT=[['ink fluid','fireflies','liquid metal','sand','mandala','sacred geometry','waves','starfield','rings','sphere','dna helix','crystal','sand dunes','landscape','vines','Fourier epicycles','tech lines','cloner cubes','polar rose'],
+  ['particles','fluid','spiral','rings','flower','neural network','terrain','knot','torus','birds','vines','circle','pyramid','icosphere','harmonograph','sand','cloner cubes','Lorenz attractor','Fourier epicycles','polar rose','oscilloscope','radar','tech lines'],
+  ['particles','fluid','spiral','liquid metal','spectrum bars','tunnel','sphere','cube','knot','fireworks','swarm','sacred geometry','pyramid','portal frame','crystal','oscilloscope','tech lines','neural network','cloner cubes']];
 // Every colour word resolves to a palette in both readers (this parser and the original's agAI), and none is colourless.
 const W_COLOR=['sunset','ocean','aurora','cyberpunk','synthwave','vaporwave','ice','fire','lava','toxic','acid','cosmic','nebula','galaxy','luxury','pastel','candy','forest','desert','neon',
   'blue and gold','pink and teal','violet and lime','red and black','orange and cyan','magenta and ice','emerald and gold','purple and orange','crimson and gold','indigo and peach'];
 const W_EXTRA=[['with soft glow','with long trails','drifting','rising','mirrored','slowly rotating','pulsing with the bass','with film grain','blur','breathing slowly','slowly shifting colours','inside a circle','masked by text "DREAM"','liquid glass','rippling','flowing','soft focus','curly eddies'],
   ['swirling','with trails','through a warp tunnel','pulsing with the bass','kaleidoscope','wavy','rotating','sparks on the beat','glow','wobbling','zooming on bass','revealed by the waveform','follows the clock','cut into a puzzle','rippling','flowing','liquid glass','twisted','mondrian cuts','rising'],
   ['swirling','glitchy','warp speed light streaks','sparks on the beat','kaleidoscope','shockwave','fast spin','pulsing with the bass','shattered','strong glow','turbulent','strobing on the beat','glitches on the drop','random jumps','tunnel on bass','masked by text "RAVE"','melting with the bass','cut up on the beat','fractured','mosaic','curly eddies','pulled into a black hole']];
-export function write({energy=50,seed=Date.now(),prev='',keep=0}={}){
+export function write({energy=50,seed=Date.now(),prev='',keep=0,recent=[]}={}){
   const r=rng(seed),band=energy<40?0:energy<70?1:2;
   const old=W_SUBJECT.flat().find(w=>new RegExp('\\b'+w+'\\b').test(prev));
-  const subject=old&&r()<keep?old:pick(r,W_SUBJECT[band]);
-  const extras=[...W_EXTRA[band]].sort(()=>r()-.5).slice(0,1+(r()<.6?1:0));
-  return `${pick(r,W_MOOD[band])} ${pick(r,W_COLOR)} ${subject}, ${extras.join(', ')}`;
+  const modeOf=word=>parse(word).visuals[0]?.mode,oldMode=old&&modeOf(old);
+  const fresh=W_SUBJECT[band].filter(word=>!recent.slice(-8).includes(modeOf(word)));
+  const families=recent.slice(-3).map(visualFamily),diverse=fresh.filter(word=>!families.includes(visualFamily(modeOf(word))));
+  const subject=old&&!recent.slice(-3).includes(oldMode)&&r()<keep?old:pick(r,diverse.length?diverse:fresh.length?fresh:W_SUBJECT[band]);
+  const mode=modeOf(subject),pool=W_EXTRA[band].filter(x=>!/strong glow|random jumps|strob|fast spin|shockwave|warp|kaleidoscope|melting|masked by text/.test(x)&&
+    !(isImageVisual(mode)&&/masked|revealed|inside a circle|liquid glass|blur|soft focus/.test(x))&&
+    !(visualFamily(mode)==='solid'&&/liquid glass|blur|soft focus|tunnel/.test(x)));
+  const extras=[];while(extras.length<2&&pool.length){const i=Math.floor(r()*pool.length);extras.push(pool.splice(i,1)[0]);if(r()<.6)break;}
+  return `${pick(r,W_MOOD[band])} ${subject}, ${pick(r,W_COLOR)} palette, ${extras.join(', ')}`;
 }
 
 // ---------- parse ----------
@@ -196,6 +213,7 @@ export function parse(text){
   const clauses=t.split(/,|;|\band\b|\bwith\b|\bover\b|\bon top of\b|\bplus\b|\bbehind\b|\bunder\b|\binside\b|\baround\b/);
   const found=[];
   for(const c of clauses){
+    if(/\bpalette\b/.test(c))continue;
     const hits=[];for(const [re,mode] of VISUALS){const m=c.match(re);if(m)hits.push([m.index,mode]);}
     hits.sort((a,b)=>a[0]-b[0]);
     // "fluid" vs "sine waves": one visual per clause unless two are clearly named.
@@ -354,10 +372,11 @@ const LOOK={
   terrain:{tilt:28,thick:1},sphere:{thick:1.2},tetrahedron:{thick:1.4},dna:{thick:1.6},knot:{thick:1.4},cube:{thick:1.4},torus:{thick:1.2}
 };
 export function build(it,{seed=Date.now(),energy:forced=null,match=85}={}){
+  assertGeneratable(it);
   const r=rng(seed),E=forced??it.energy??(40+r()*30),explore=1-match/100;
   let visuals=it.visuals.slice();
   if(!visuals.length&&!it.text){
-    const calm=['phyllotaxis','spiral','sphere','growth','concentric','simfluid','sacred','terrain','attractor','polarPlot'],hot=['simparticles','circle','concentric','simfluid','spiral','dna','tetrahedron','scatter','sacred','oscilloscope','cellular'];
+    const calm=['phyllotaxis','spiral','sphere','growth','concentric','simfluid','sacred','terrain','attractor','polarPlot'],hot=['simparticles','circle','concentric','simfluid','spiral','dna','tetrahedron','scatter','sacred','oscilloscope','techLines','simcloner'];
     const m=pick(r,E>60?hot:calm);visuals=[{mode:m,type:typeOf(m),colors:null}];
     if(explore>.3&&r()<explore*.6){const m2=pick(r,E>60?hot:calm);if(m2!==m&&!(SIM_MODES.includes(m)&&SIM_MODES.includes(m2)))visuals.push({mode:m2,type:typeOf(m2),colors:null});}
   }
@@ -466,12 +485,13 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   if(!primary&&!curate)return g;
   const r=rng(seed),E=clamp(energy,0,100),explore=1-clamp(match,0,100)/100,roam=!it.raw.trim(),find=t=>g.nodes.find(n=>n.type===t),vis=g.nodes.find(n=>isEngine(n.type)||isImageVisual(n.type)),sound=find('audioIn'),output=find('output');
   if(!vis||!sound||!output)return g;
-  const vmode=vis.type==='cloner'?'simcloner':vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
+  const vmode=vis.type==='cloner'?'simcloner':isImageVisual(vis.type)?vis.type:vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
+    curate&&['jitter','disorder','strobe','glitch'].includes(type)&&!it.fx[type]&&!it.deformers.some(d=>d.type===type)||
     curate&&vis.type==='waveform3d'&&['liquidGlass','tunnel','warpTunnel','kaleido','melt','blur','feedback'].includes(type)&&!it.fx[type]||
     curate&&typed&&it.colors&&type==='hue'&&!it.fx.hue||
     image&&VOCAB[type]&&!VOCAB[type].img&&type!=='hue'||[...it.no].some(w=>({bloom:/glow|bloom/,hue:/colou?r|hue/,imageTransform:/zoom|mov|motion/,strobe:/strob|flash/,glitch:/glitch/,mask:/mask/}[type]||new RegExp('^'+type+'$','i')).test(w));
   let dy=Math.max(360,...g.nodes.map(n=>n.y+160)),col=0;
-  const wire=(a,out,b,input)=>g.edges.push({from:a.id,out,to:b.id,input}),out=n=>Object.keys(TYPES[n.type].outputs)[0],free=(n,k)=>n&&!g.edges.some(e=>e.to===n.id&&e.input===k);
+  const wire=(a,out,b,input)=>g.edges.push({from:a.id,out,to:b.id,input}),out=n=>Object.keys(TYPES[n.type].outputs)[0],free=(n,k)=>n&&TYPES[n.type].inputs[k]&&!g.edges.some(e=>e.to===n.id&&e.input===k);
   const make=(type,props={},main=false)=>{const n=node(type,main?output.x:40+215*col++,main?output.y:dy,props);g.nodes.push(n);if(main)output.x+=215;return n;};
   const row=()=>{dy+=160;col=0;};
   const insert=(n,target=output,input='image')=>{const edge=g.edges.find(e=>e.to===target.id&&e.input===input);if(!edge)return n;g.edges=g.edges.filter(e=>e!==edge);g.edges.push({...edge,to:n.id,input:Object.keys(TYPES[n.type].inputs)[0]});wire(n,out(n),target,input);return n;};
@@ -525,8 +545,11 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   const explicit=Object.entries(it.fx).filter(([type])=>!['blend','merge'].includes(type));
   // Live, named effects meet the Curator halfway: the words pick the effect and its style, the strength leans toward taste.
   const soften=(type,p)=>{const v=VOCAB[type];if(!curate||!v)return p;const t=v.props(r,E/100,{section:curate.section,mode:vmode}),o={...t};
-    for(const [k,x] of Object.entries(p))o[k]=typeof x==='number'&&typeof t[k]==='number'?+((x+t[k])/2).toFixed(3):x;return o;};
-  for(const [type,p] of explicit)effect(type,soften(type,p));
+    for(const [k,x] of Object.entries(p))o[k]=typeof x==='number'&&typeof t[k]==='number'?+(typed?(x+t[k])/2:t[k]).toFixed(3):x;return o;};
+  for(const [type,p] of explicit){
+    const n=effect(type,soften(type,p)),fx=vis.props.look?._postFx;
+    if(n&&type==='bloom'&&fx){fx.pfxBloom=0;fx.pfxEdgeGlow=0;}
+  }
   const kinds=(it.drivers||[]).map(d=>d.kind);
   if(!curate&&((roam&&r()<.72)||(!roam&&r()<explore*.5))){
     const pool=E<40?['breath','colour','wobble','clock']:E>70?['strobe','glitch','zoom','random','wobble','force']:['breath','colour','zoom','wobble','random','force'];
