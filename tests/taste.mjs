@@ -3,7 +3,9 @@ import {REFERENCES,directLayer,measure,assess,slotGraph,featureCatalog} from '..
 import {Generator} from '../pro/pilot.js';
 import {plan,clonerRig,usage,resetUsage,recordUsage} from '../pro/curator.js';
 import {parse,build,write,BLOCKED_MODES,visualFamily,imageVisualProps,IMAGE_VISUALS,enhance} from '../pro/autopilot.js';
-import {node,validate} from '../pro/graph.js';
+import {node,validate,project,MODES} from '../pro/graph.js';
+import {ORIGINAL_PRESETS} from '../pro/templates.js';
+import {SCENES} from '../pro/pilot.js';
 
 assert(REFERENCES.some(r=>r.name==='Doppler'&&r.stroke.thick===7));
 assert(!REFERENCES.some(r=>['Globe','HUD'].includes(r.name)));
@@ -24,9 +26,18 @@ assert.equal(next.roles.filter(r=>r.fresh).length,1,'A phrase evolves one role i
 assert.equal(next.roles[0].fresh,false);
 const constrained=gen.fork(57);constrained.excludedLayouts=['spiral'];constrained.vb={primary:'spiral',layouts:['spiral'],shapes:[],kw:{},hit:{}};
 assert.notEqual(constrained.spec(fake,'groove',false).layout,'spiral');
-for(const text of ['fractal tree','cellular automaton']){
+for(const text of ['fractal tree','cellular automaton','sine waves']){
   assert.throws(()=>build(parse(text)),/excluded from generation/);
 }
+assert(!MODES.waveform2d.some(([mode])=>mode==='sine'));
+assert.throws(()=>node('waveform2d',0,0,{mode:'sine'}),/removed/);
+assert(ORIGINAL_PRESETS.every(p=>p.layers.every(l=>l.layout!=='sine')));
+assert(SCENES.every(s=>[...s.base,...(s.accent||[])].every(m=>m!=='sine')));
+const legacy=project(),retired=legacy.layers[0].nodes.find(n=>n.type==='gpuParticles');
+retired.type='waveform2d';retired.props={mode:'sine'};
+assert.equal(validate(legacy).layers[0].nodes.find(n=>n.id===retired.id).props.mode,'linear');
+assert.equal(retired.props.mode,'sine','Migration does not mutate saved projects');
+assert.deepEqual(parse('ocean waves').visuals.map(v=>v.mode),['linear']);
 assert.deepEqual(parse('sphere, ocean palette').visuals.map(v=>v.mode),['sphere'],'Palette words do not invent competing visuals');
 assert.deepEqual(parse('harmonograph').visuals.map(v=>v.mode),['lissajous'],'A harmonograph does not also request a graph');
 for(const [,type] of IMAGE_VISUALS)validate({format:'audiograph-pro',version:21,layers:[{id:'test',name:'Test',visible:true,opacity:1,blend:'source-over',nodes:[node(type,0,0,imageVisualProps(type,''))],edges:[]}]});

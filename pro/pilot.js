@@ -164,12 +164,12 @@ export const SCENES=[
   {id:'signal',label:'Signal lab',E:[30,100],base:['oscilloscope','radar','techLines'],accent:null,shapes:['straight'],harmony:'mono'},
   {id:'mirror',label:'Mirror garden',E:[15,75],base:['phyllotaxis','spiral','sacred'],accent:['circle'],shapes:['rounded'],harmony:'analogous',fx:{pfxReflect:40,pfxBloom:30,pfxVignette:25}},
   {id:'harmono',label:'Harmonograph',E:[20,80],base:['lissajous'],accent:['circle','phyllotaxis'],shapes:['straight'],harmony:'triad',fx:{pfxBloom:35,pfxTrails:40,pfxVignette:30}},
-  {id:'skyline',label:'Skyline',E:[50,100],base:['linear'],accent:['sine'],shapes:['caps','straight'],harmony:'split',fx:{pfxBloom:40,pfxReflect:35,pfxVignette:30}},
+  {id:'skyline',label:'Skyline',E:[50,100],base:['linear'],accent:['concentric'],shapes:['caps','straight'],harmony:'split',fx:{pfxBloom:40,pfxReflect:35,pfxVignette:30}},
   {id:'crystal',label:'Crystal',E:[35,95],base:['ico','pyramid','frame','cone','cylinder'],accent:['circle','concentric'],shapes:['straight'],harmony:'complement',fx:{pfxBloom:40,pfxEdgeGlow:18,pfxVignette:35}},
   {id:'array',label:'Array',E:[20,95],sim:true,base:['simcloner'],accent:['circle','concentric','phyllotaxis'],shapes:['straight'],harmony:'triad',fx:{pfxVignette:30}},
   {id:'garden',label:'Garden',E:[0,60],base:['growth'],accent:['scatter'],shapes:['rounded'],harmony:'analogous',fx:{pfxBloom:18,pfxVignette:25}},
   {id:'network',label:'Connected field',E:[0,100],base:['graph'],accent:null,shapes:['straight'],harmony:'split',fx:{pfxVignette:22}},
-  {id:'field',label:'Constellation',E:[0,100],base:['scatter'],accent:['sine'],shapes:['circles'],harmony:'analogous',fx:{pfxBloom:12}},
+  {id:'field',label:'Constellation',E:[0,100],base:['scatter'],accent:['circle'],shapes:['circles'],harmony:'analogous',fx:{pfxBloom:12}},
   {id:'curves',label:'Curve study',E:[0,100],base:['rose','spiro','harmonic'],accent:null,shapes:['straight'],harmony:'analogous',fx:{pfxTrails:20}},
   {id:'land',label:'Landscape',E:[20,80],base:['terrain'],accent:['concentric'],shapes:['straight'],harmony:'mono',fx:{pfxBloom:34,pfxChroma:12,pfxVignette:60,pfxBlurRadial:35,pfxFocal:60,pfxTrails:40}},
   {id:'prism',label:'Prism',E:[60,100],base:['cube','knot','tetrahedron'],accent:['concentric','circle'],shapes:['straight','caps'],harmony:'triad',fx:{pfxBloom:48,pfxEdgeGlow:22,pfxChroma:22,pfxVignette:30}}
@@ -189,7 +189,7 @@ export const CURATED=[['#001020','#1c7ed6','#38d9a9','#fab005'],['#1a0a2e','#6b2
   ['#0a1028','#3b5bdb','#7325c1','#ff2929'],['#03071e','#9d0208','#e85d04','#ffba08'],['#020b1a','#0b6e4f','#21d19f','#c792ea'],['#120458','#ff2bd6','#7a04eb','#00e5ff'],['#0d0d0d','#424242','#9e9e9e','#fafafa']];
 const turn=(c,d)=>{const [h,sa,l]=toHsl(c);return sa<.12?c:toHex(h+d,sa,l);};
 
-const LINEAR=/^(circle|concentric|spiral|phyllotaxis|sacred|linear|sine|harmonic|lissajous)$/;
+const LINEAR=/^(circle|concentric|spiral|phyllotaxis|sacred|linear|harmonic|lissajous)$/;
 // ---------- looks ----------
 // A layer: {layout (Pro renderer mode), params (full original layer parameters), opacity, spin (signed), speed}.
 export class Generator{
@@ -382,7 +382,7 @@ export class Generator{
     for(let k=0;k<8;k++){c=this.spec(w,kind,true);if(!used.includes(c.layout)&&(i===0||c.layout!=='growth')&&!(gpu(c.layout)&&used.some(gpu)))break;}
     if(supported.has(this.intentLayouts?.[i]))c.layout=this.intentLayouts[i];
     if(i>0&&!this.intentLayouts?.[i]&&(used.includes(c.layout)||isImageVisual(c.layout)||visualFamily(c.layout)===visualFamily(base.layout))){
-      const accents=['scatter','sine','circle','phyllotaxis'].filter(m=>!used.includes(m)&&!this.excludedLayouts?.includes(m)&&visualFamily(m)!==visualFamily(base.layout));
+      const accents=['scatter','circle','phyllotaxis'].filter(m=>!used.includes(m)&&!this.excludedLayouts?.includes(m)&&visualFamily(m)!==visualFamily(base.layout));
       if(!accents.length)throw Error('No compatible supporting visual remains');
       c.layout=this.any(accents);
     }

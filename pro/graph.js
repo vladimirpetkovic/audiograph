@@ -13,13 +13,13 @@ import {CAMERA_MOTIONS} from './camera.js';
 import {withMaterials} from './model-materials.js';
 import {cleanDepth} from './depth.js';
 export const MODES = {
-  waveform2d: [['linear','Linear'],['circle','Circle'],['concentric','Concentric'],['spiral','Spiral'],['phyllotaxis','Phyllotaxis'],['fractal','Fractal'],['growth','Growth'],['sacred','Sacred'],['water','Water'],['graph','Graph'],['lissajous','Harmonic'],['scatter','Scatter'],['sine','Sine'],['custom','Math']],
+  waveform2d: [['linear','Linear'],['circle','Circle'],['concentric','Concentric'],['spiral','Spiral'],['phyllotaxis','Phyllotaxis'],['fractal','Fractal'],['growth','Growth'],['sacred','Sacred'],['water','Water'],['graph','Graph'],['lissajous','Harmonic'],['scatter','Scatter'],['custom','Math']],
   waveform3d: [['sphere','Sphere'],['cube','Cube'],['torus','Torus'],['cylinder','Cylinder'],['cone','Cone'],['ico','Icosphere'],['pyramid','Pyramid'],['frame','Frame'],['knot','Knot'],['tetrahedron','Tetrahedron'],['dna','DNA'],['terrain','Terrain'],['text3d','3D text'],['model','3D model']],
   gpuParticles: [['simparticles','Particles'],['simfluid','Fluid'],['simfluid3d','3D Fluid'],['simsmoke','Smoke'],['simsand','Granular Sand']]
 };
 // Retired modes: still load and render in old scenes, but are no longer offered.
 // Library groups for each waveform mode (Waveforms lists every mode as its own entry).
-export const MODE_GROUPS={waveform2d:{linear:'Classic',circle:'Classic',concentric:'Classic',spiral:'Classic',sine:'Classic',phyllotaxis:'Organic',growth:'Organic',water:'Organic',scatter:'Organic',fractal:'Math',sacred:'Math',lissajous:'Math',custom:'Math',graph:'Tech'}};
+export const MODE_GROUPS={waveform2d:{linear:'Classic',circle:'Classic',concentric:'Classic',spiral:'Classic',phyllotaxis:'Organic',growth:'Organic',water:'Organic',scatter:'Organic',fractal:'Math',sacred:'Math',lissajous:'Math',custom:'Math',graph:'Tech'}};
 export const HIDDEN_MODES=new Set(['lissajous','simsand']);
 export const emitterNames = {...Object.fromEntries(Object.values(MODES).flat()),simcloner:'Cloner'};
 
@@ -662,6 +662,7 @@ export const WATER_HEIGHT=10;
 export function defaults(type){return Object.fromEntries(Object.entries(TYPES[type].props).map(([k,v])=>[k,clone(v.value)]));}
 export function node(type,x=40,y=50,props={}) {
   if (!Object.hasOwn(TYPES,type)) throw Error('Unknown node type');
+  if(type==='waveform2d'&&props.mode==='sine')throw Error('The Sine visual has been removed');
   const p={...defaults(type),...props};
   if(type==='waveform2d'&&p.mode==='water'&&props.height===undefined)p.height=WATER_HEIGHT;
   return {id:uid(),type,x,y,props:type==='palette'?legacyPalette(p):p};
@@ -821,7 +822,7 @@ const V2_MODE={...Object.fromEntries(Object.entries(MODES).flatMap(([type,list])
   simboids:{type:'gpuParticles',props:{mode:'simparticles'}},simferro:{type:'gpuParticles',props:{mode:'simfluid'}},
   text:{type:'text',props:{}},object:{type:'object',props:{render:'mesh'}},simsplat:{type:'splat',props:{}},simcloner:{type:'gpuParticles',props:{mode:'simcloner'}}};
 function migrate(raw){
-  if(raw.version===VERSION&&Array.isArray(raw.layers)&&!raw.layers.some(g=>Array.isArray(g?.nodes)&&g.nodes.some(n=>n?.type==='camera3d')))return raw;
+  if(raw.version===VERSION&&Array.isArray(raw.layers)&&!raw.layers.some(g=>Array.isArray(g?.nodes)&&g.nodes.some(n=>n?.type==='camera3d'||n?.type==='waveform2d'&&n.props?.mode==='sine')))return raw;
   const out=clone(raw);
   for(const g of out.layers||[]){
     const nodes=Array.isArray(g?.nodes)?g.nodes:[],edges=Array.isArray(g?.edges)?g.edges:[],emitters=new Set(nodes.filter(n=>n?.type==='emitter').map(n=>n.id));
@@ -831,6 +832,9 @@ function migrate(raw){
       if(g.blend===undefined)g.blend='source-over';
     }
     for(const nd of nodes){
+      if(['waveform2d','emitter'].includes(nd?.type)&&nd.props?.mode==='sine'){
+        nd.props.mode='linear';if(g.name==='Sine')g.name='Linear';
+      }
       if(nd?.type!=='emitter'||!nd.props)continue;
       const to=V2_MODE[nd.props.mode];if(!to)throw Error('Unknown emitter type '+String(nd.props.mode).slice(0,30));
       const props={...nd.props,...to.props},chips={...(props.chips||{})};

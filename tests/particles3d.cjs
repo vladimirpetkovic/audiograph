@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
 const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,settings:{ground:{enabled:false,visible:false,height:-1.2,size:20}},layers:[{id:'L',name:'3D particles',visible:true,opacity:1,blend:'source-over',
   nodes:[{id:'o',type:'waveform3d',x:0,y:180,props:{mode:shape,render:'normal',stretchZ:180}},
     {id:'d',type:'value',x:0,y:0,props:{value:1}},
-    {id:'w',type:'waveform2d',x:0,y:360,props:{mode:'sine'}},
+    {id:'w',type:'waveform2d',x:0,y:360,props:{mode:'linear'}},
     {id:'e',type:'gpuParticles',x:220,y:0,props:{mode:'simparticles',space,particleDepth:4}},
     {id:'c',type:'camera3d',x:440,y:0,props:{orbit:0,tilt:0,dof:0}},
     {id:'out',type:'output',x:660,y:0,props:{}}],

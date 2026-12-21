@@ -6,13 +6,13 @@ import {plan as curatePlan,VOCAB} from './curator.js';
 // ---------- small helpers ----------
 export function rng(seed=Date.now()){let s=(seed>>>0)||1;return ()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return ((s>>>0)%100000)/100000;};}
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-export const BLOCKED_MODES=['fractal','cellular'];
+export const BLOCKED_MODES=['fractal','cellular','sine'];
 export function assertGeneratable(it){
-  if(it.visuals.some(v=>BLOCKED_MODES.includes(v.mode)))throw Error('Fractal and Cellular Automaton are excluded from generation');
+  if(it.visuals.some(v=>BLOCKED_MODES.includes(v.mode)))throw Error('Fractal, Cellular Automaton and Sine are excluded from generation');
 }
 export const visualFamily=mode=>SIM_MODES.includes(mode)?'simulation':/^(sphere|tetrahedron|dna|knot|torus|cube|ico|pyramid|frame|cone|cylinder)$/.test(mode)?'solid':
   /^(attractor|epicycles|polarPlot|lissajous|harmonic|rose|spiro)$/.test(mode)?'math':
-  /^(linear|sine|oscilloscope|radar|techLines)$/.test(mode)?'signal':/^(graph|scatter|growth|terrain)$/.test(mode)?'field':'radial';
+  /^(linear|oscilloscope|radar|techLines)$/.test(mode)?'signal':/^(graph|scatter|growth|terrain)$/.test(mode)?'field':'radial';
 const pick=(r,a)=>a[Math.floor(r()*a.length)%a.length];
 const typeOf=mode=>mode==='simcloner'?'cloner':isImageVisual(mode)?mode:Object.keys(MODES).find(t=>MODES[t].some(m=>m[0]===mode));
 const label=mode=>{for(const t of Object.keys(MODES))for(const [m,l] of MODES[t])if(m===mode)return l;return isImageVisual(mode)?TYPES[mode].label:mode;};
@@ -128,7 +128,8 @@ const VISUALS=[
   [/lissajous|harmonograph|figure.?eight/,'lissajous'],
   [/loops?|orbits?|spirograph/,'spiral'],
   [/scatter|starfield|\bstars\b|\bdots\b|points|bokeh|snowflakes|\brain\b/,'scatter'],
-  [/sine|waveforms?|\bwaves?\b|oscillat|\bsea\b|ocean|river|tides?/,'sine'],
+  [/\bsine\b/,'sine'],
+  [/waveforms?|\bwaves?\b|oscillat|\bsea\b|ocean|river|tides?/,'linear'],
   [/\bcircle|\bring\b|\bround\b|halo|circular|\bsun\b|eclipse/,'circle'],
   [/\bbars\b|equali[sz]er|spectrum|meters?|audio bars|linear|straight lines?|scan ?lines? of sound/,'linear']
 ];
@@ -216,7 +217,7 @@ export function parse(text){
     if(/\bpalette\b/.test(c))continue;
     const hits=[];for(const [re,mode] of VISUALS){const m=c.match(re);if(m)hits.push([m.index,mode]);}
     hits.sort((a,b)=>a[0]-b[0]);
-    // "fluid" vs "sine waves": one visual per clause unless two are clearly named.
+    // One visual per clause unless two are clearly named.
     let modes=[...new Set(hits.map(h=>h[1]))];
     if(modes.includes('concentric'))modes=modes.filter(m=>m!=='circle');
     const selected=modes.slice(0,2);
@@ -229,7 +230,7 @@ export function parse(text){
   const particles=particleBrief(raw),modern=vis.find(v=>isImageVisual(v.mode));
   if(particles.mesh||particles.flat){
     const emitter=vis.find(v=>v.mode==='simparticles')||{mode:'simparticles',colors:null};
-    vis=[emitter,...vis.filter(v=>!['simparticles',particles.mesh,particles.flat?'sine':null].includes(v.mode))];
+    vis=[emitter,...vis.filter(v=>!['simparticles',particles.mesh,particles.flat?'linear':null].includes(v.mode))];
     add('Emission',particles.mesh?`${particles.mesh} surface`:'flat waveform');
   }else if(modern)vis=[modern,...vis.filter(v=>v!==modern)];
   if(vis.some(v=>v.mode==='simparticles')&&/\bfloor\b/.test(t)&&!/\b(?:terrain|landscape|mountains?|hills|valley|ground)\b/.test(t))
@@ -238,7 +239,7 @@ export function parse(text){
   // Only one of each simulation; at most three visuals.
   // Colours named inside a clause belong to that visual only when there are several visuals.
   if(vis.length<2)vis=vis.map(v=>({...v,colors:null}));
-  it.visuals=vis.slice(0,3).map(v=>({...v,type:typeOf(v.mode)})).filter(v=>v.type);
+  it.visuals=vis.slice(0,3).map(v=>({...v,type:typeOf(v.mode)})).filter(v=>v.type||BLOCKED_MODES.includes(v.mode));
   for(const v of it.visuals)add('Visual',label(v.mode)+(v.colors?` (${v.colors.join(' + ')})`:''));
   const n=t.match(/\b(one|two|three|1|2|3) layers?\b/);if(n)it.layers={one:1,two:2,three:3}[n[1]]||+n[1];
   // Colours: a theme, named colours, hex codes.
@@ -368,7 +369,7 @@ export function paletteFor(it,{seed=Date.now(),energy=50,index=0}={}){
 // Default looks per visual so every description starts from something that reads well.
 const LOOK={
   circle:{height:110,thick:2},concentric:{thick:1.6,height:90},spiral:{thick:1.4},phyllotaxis:{thick:2.4,height:120},fractal:{thick:1.2},growth:{thick:1.4},
-  sacred:{thick:1.2},graph:{thick:1},lissajous:{thick:1.6},scatter:{thick:2.5},sine:{thick:1.6,height:100},linear:{thick:2,height:110},
+  sacred:{thick:1.2},graph:{thick:1},lissajous:{thick:1.6},scatter:{thick:2.5},linear:{thick:2,height:110},
   terrain:{tilt:28,thick:1},sphere:{thick:1.2},tetrahedron:{thick:1.4},dna:{thick:1.6},knot:{thick:1.4},cube:{thick:1.4},torus:{thick:1.2}
 };
 export function build(it,{seed=Date.now(),energy:forced=null,match=85}={}){
@@ -411,7 +412,7 @@ function layerFor(it,v,i,{r,E,base,explore,count}){
     set('height',(props.height??80)*(E>70?1.25:E<35?.85:1));
     set('scale',it.scale??(i?110+r()*40:undefined));
     if(it.symmetry&&!['terrain','linear'].includes(v.mode))mo.symmetry=it.symmetry;
-    else if(!i&&explore>.25&&E>75&&r()<.35&&!['terrain','linear','sine'].includes(v.mode))mo.symmetry=pick(r,['r4','r6','xy']);
+    else if(!i&&explore>.25&&E>75&&r()<.35&&!['terrain','linear'].includes(v.mode))mo.symmetry=pick(r,['r4','r6','xy']);
     if(it.lineShape&&T.lineShape)set('lineShape',it.lineShape);else if(i&&T.lineShape)set('lineShape',pick(r,['straight','rounded']));
     if(it.outline&&T.outline)set('outline',true);
     // 3D forms already have a camera tilt; only flat layouts lean back for a "perspective" look.

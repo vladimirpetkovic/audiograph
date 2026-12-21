@@ -7,7 +7,7 @@ export const SCENE_FILES={
   'Glitch Ripples':'./scenes/glitch-ripples.ag?v=scene-library-v1',
   Spiral:'./scenes/spiral.ag?v=scene-library-v1',
   Magnet:'./scenes/magnet.ag?v=magnet-v1',
-  Fabric:'./scenes/fabric.ag?v=fabric-spine-v1',
+  Fabric:'./scenes/fabric.ag?v=sine-removal-v1',
   Spine:'./scenes/spine.ag?v=fabric-spine-v1',
   Web:'./scenes/web.ag?v=scene-library-v1'
 };
