@@ -33,6 +33,9 @@ export async function loadUserTemplates(){
     // Keep the legacy copy until the migration transaction has committed.
     localStorage.removeItem(LEGACY_KEY);
   }
+  return readUserTemplates();
+}
+export async function readUserTemplates(){
   const templates=Object.create(null);
   await transaction('readonly',store=>{
     const request=store.openCursor();

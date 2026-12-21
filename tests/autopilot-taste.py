@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
     browser = p.chromium.launch(
         executable_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        headless=True,
         args=["--ignore-gpu-blocklist"],
     )
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -99,10 +100,10 @@ with sync_playwright() as p:
     assert page.locator("iframe[title='Audiograph offscreen audition']").count() == 0
     page.evaluate("pro.autopilot.settings({live:true,layers:'1',write:true})")
     page.evaluate("pro.autopilot.change('groove',0.5)")
-    page.wait_for_function("pro.autopilot.status().auditioning")
-    page.wait_for_function("!pro.autopilot.status().auditioning", timeout=120000)
+    page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
     status = page.evaluate("pro.autopilot.status()")
-    assert status["live"] and status["quality"]["status"] == "selected", status
+    assert status["live"] and status["quality"]["status"] == "generated", status
+    assert not status["auditioning"] and status["quality"]["source"] == "procedural", status
     page.evaluate("pro.autopilot.stop()")
     assert not errors, errors
     browser.close()
