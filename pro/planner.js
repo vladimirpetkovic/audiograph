@@ -127,12 +127,15 @@ function planSchema(context){
 function budgetIssue(features,it,{energy=50,section='groove'}={}){
   if(features.reduce((sum,f)=>sum+VOCAB[f.type].w,0)>(BUDGET[section]||3)+.05||
     features.filter(f=>VOCAB[f.type].role==='signature').length>1)return 'visual effect budget';
-  const imageTypes=new Set([...features.map(f=>f.type),...Object.keys(it.fx)]);
-  if([...imageTypes].reduce((sum,type)=>sum+(FX_COST[type]||0),0)>(energy>70?6:5))return 'rendering cost budget';
+  const limit=energy>70?6:5,promptTypes=new Set(Object.keys(it.fx));
+  // The graph builder bounds requested effects itself; recipes may only spend what remains.
+  const reserved=Math.min(limit,[...promptTypes].reduce((sum,type)=>sum+(FX_COST[type]||0),0));
+  const extra=new Set(features.map(f=>f.type).filter(type=>!promptTypes.has(type)));
+  if(reserved+[...extra].reduce((sum,type)=>sum+(FX_COST[type]||0),0)>limit)return 'rendering cost budget';
   return null;
 }
 
-export function validateRecipe(raw,{prompt='',energy=50,section='groove',webgpu=true,recent=[]}={}){
+function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[]}={}){
   if(!object(raw)||Object.keys(raw).some(k=>!Object.hasOwn(recipeSchema.properties,k))||
     typeof raw.name!=='string'||!raw.name.trim()||raw.name.length>80||!HEROES.includes(raw.hero))
     throw Error('Invalid planner recipe');
@@ -158,9 +161,12 @@ export function validateRecipe(raw,{prompt='',energy=50,section='groove',webgpu=
     if(f.type==='hue'&&it.colors&&!it.fx.hue)throw Error('Recipe must preserve the requested colors');
     return {type:f.type,props:checkedProps(f.props,FEATURE_PROPS[f.type],f.type+'.props')};
   });
-  const issue=budgetIssue(features,it,{energy,section});
-  if(issue)throw Error('Recipe exceeds the '+issue);
   return {name:raw.name.trim(),hero:raw.hero,palette:raw.palette.map(c=>c.toLowerCase()),properties,features};
+}
+export function validateRecipe(raw,context={}){
+  const recipe=checkedRecipe(raw,context),issue=budgetIssue(recipe.features,parse(context.prompt),context);
+  if(issue)throw Error('Recipe exceeds the '+issue);
+  return recipe;
 }
 export function compileRecipe(raw,context){
   const adjusted=copy(raw),adjustments=[];
@@ -178,8 +184,8 @@ export function compileRecipe(raw,context){
     if(Array.isArray(adjusted.features))for(const f of adjusted.features)if(object(f)&&Object.hasOwn(FEATURE_PROPS,f.type))
       constrain(f.props,FEATURE_PROPS[f.type],f.type+'.props');
     if(Array.isArray(adjusted.features)){
-      validateRecipe({...adjusted,features:[]},context);
-      for(const f of adjusted.features)validateRecipe({...adjusted,features:[f]},context);
+      checkedRecipe({...adjusted,features:[]},context);
+      for(const f of adjusted.features)checkedRecipe({...adjusted,features:[f]},context);
       const it=parse(context?.prompt),named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
       const features=[];
       const ordered=adjusted.features.map((feature,index)=>({feature,index})).sort((a,b)=>Number(named.has(b.feature.type))-Number(named.has(a.feature.type)));
@@ -216,6 +222,7 @@ Templates teach composition, not a playlist to copy. Explore underused feature f
 Respect the exact requested subject, colors, exclusions and music energy. Do not invent ports, features or parameter names.
 Feature parameters are optional: omitted values use tested, music-responsive treatments. Stay inside the catalog ranges.
 Use at most one signature effect and stay inside both the section cost budget and render-cost budget. Empty features is valid.
+Prompt effects already reserve their rendering cost. Only additional effect types spend renderBudgetRemaining.
 Plan the primary hero; the existing generator preserves any explicitly requested supporting layers.`;
 const REVIEW_SCHEMA=required({winner:{type:['integer','null']},reason:{type:'string',maxLength:500}});
 
@@ -319,9 +326,11 @@ export class Planner{
     this.adjustments=[];this.rejections=[];this.designReport=null;
     try{
       const catalog=scopedCatalog(this.index||(this.index=planningCatalog(this.catalog())),context);
+      const requestedEffects=Object.keys(parse(context.prompt).fx),renderBudget=context.energy>70?6:5;
       const payload={
         task:'Propose ONE concise composition. Audiograph will audition three seeded variations. Return {"recipes":[...]}. Use empty properties and feature props unless the brief needs overrides; do not restate defaults. With no prompt, invent a specific visual concept using an underexplored hero, not a generic music waveform. Name the visual idea, not just its mood.',
-        context,budget:BUDGET[context.section]||3,renderBudget:context.energy>70?6:5,
+        context,budget:BUDGET[context.section]||3,renderBudget,requestedEffects,
+        renderBudgetRemaining:Math.max(0,renderBudget-requestedEffects.reduce((sum,type)=>sum+(FX_COST[type]||0),0)),
         catalog};
       const messages=[{role:'system',content:SYSTEM},{role:'user',content:JSON.stringify({...payload,
         experience:this.experience(context,payload)})}];

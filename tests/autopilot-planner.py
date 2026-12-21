@@ -37,7 +37,7 @@ with sync_playwright() as p:
                     "candidate": 999 if mode["value"] == "bad-winner" else len(data["candidates"]) - 1,
                     "reason": "Controlled highlights and a readable silhouette",
                 }
-                if mode["value"] in ["good", "edit", "scale", "reject-edited", "hold-edited"] and not edited:
+                if mode["value"] in ["good", "edit", "scale", "budget", "reject-edited", "hold-edited"] and not edited:
                     sphere = data.get("stage") == "sketch" or any(
                         n["id"] == "ap-r0" and n["type"] == "waveform3d"
                         for n in data["candidates"][0]["scene"]["layers"][0]["nodes"])
@@ -68,6 +68,9 @@ with sync_playwright() as p:
                                  {"type": "wave", "props": {"amount": 25}},
                                  {"type": "bulge", "props": {"amount": 15}}],
                 } for i in range(3)]
+                if mode["value"] == "budget":
+                    for recipe in recipes:
+                        recipe["features"].append({"type": "grade", "props": {}})
                 if mode["value"] == "bad-plan":
                     for recipe in recipes:
                         recipe["hero"] = "fractal"
@@ -168,6 +171,15 @@ with sync_playwright() as p:
     revised = scaled["quality"]["design"]["receipts"][0]
     assert revised["samples"][0]["extent"] > baseline["samples"][0]["extent"] + .025, (
         "Camera auto-fit must not undo the designer's explicit size edits", baseline, revised)
+    mode["value"] = "budget"
+    budgeted = create("sphere with glow and film grain")
+    assert any(a.get("reason") == "rendering cost budget" for a in budgeted["quality"]["adjustments"]), (
+        "Unaffordable optional effects must be trimmed, not abort the audition", budgeted)
+    assert page.evaluate("""async () => {
+      const {FX_COST}=await import('./autopilot.js');
+      return pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).reduce((sum,g)=>
+        sum+g.nodes.reduce((n,node)=>n+(FX_COST[node.type]||0),0),0)<=5;
+    }"""), "Compiling a rich prompt cannot bypass the actual scene rendering budget"
     mode["value"] = "reject-edited"
     before = page.evaluate("pro.getProject()")
     create("sphere", "rejected")

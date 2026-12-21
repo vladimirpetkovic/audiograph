@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {Planner,validateRecipe,compileRecipe,recipePicks,applyRecipe,planningCatalog,supportsFeature} from '../pro/planner.js';
 import {featureCatalog} from '../pro/taste.js';
-import {build,parse,enhance} from '../pro/autopilot.js';
+import {build,parse,enhance,FX_COST} from '../pro/autopilot.js';
 import {project,validate,node,MODES} from '../pro/graph.js';
 import {VOCAB} from '../pro/curator.js';
 
@@ -45,6 +45,20 @@ assert.equal(signatures.adjustments[0].reason,'visual effect budget');
 const renderBudget=compileRecipe({...recipe,features:[{type:'lens',props:{}},{type:'grade',props:{}},{type:'bloom',props:{}}]},context);
 assert.deepEqual(renderBudget.recipe.features.map(f=>f.type),['lens','grade']);
 assert.equal(renderBudget.adjustments[0].reason,'rendering cost budget');
+const richContext={...context,prompt:'sphere with glow and film grain'};
+const optional={...recipe,features:[{type:'grade',props:{}},{type:'wave',props:{amount:25}}]};
+assert.throws(()=>validateRecipe(optional,richContext),/rendering cost budget/);
+const trimmed=compileRecipe(optional,richContext);
+assert.deepEqual(trimmed.recipe.features.map(f=>f.type),['wave'],'An individually unaffordable optional effect is trimmed instead of aborting compilation');
+assert.equal(trimmed.adjustments[0].reason,'rendering cost budget');
+const fullContext={...context,prompt:'sphere with glow, film grain and motion blur'};
+const bounded=compileRecipe(optional,fullContext);
+assert.deepEqual(bounded.recipe.features.map(f=>f.type),['wave'],'Requested effects consuming the entire budget leave room only for cost-free additions');
+const boundedGraph=build(parse('sphere'),{seed:4,match:100})[0];
+enhance(boundedGraph,parse(fullContext.prompt),{seed:123,energy:50,match:100,
+  curate:{section:'groove',preview:true,planned:recipePicks(bounded.recipe,{seed:123,energy:50,section:'groove'})}});
+assert(boundedGraph.nodes.reduce((sum,n)=>sum+(FX_COST[n.type]||0),0)<=5,
+  'The graph builder still enforces the real rendering budget');
 const duplicate=compileRecipe({...recipe,features:[{type:'lens',props:{vignette:40}},{type:'lens',props:{vignette:45}}]},context);
 assert.equal(duplicate.recipe.features.length,1);
 assert.equal(duplicate.adjustments[0].reason,'duplicate feature');
