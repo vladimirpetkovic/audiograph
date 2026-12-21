@@ -15,12 +15,46 @@ const FX_BUDGET=6;
 // G3CAP / G3NET in web/index.html. Reject instance trimming instead of designing a truncated array.
 const CLONE_CAP={low:4000,med:10000,high:20000,ultra:40000},NETWORK_CAP=3000;
 const CLONE_TRIANGLES={low:1200000,med:2500000,high:5000000,ultra:9000000};
+const GPU_LINE_PROPS=new Set(['density','height','thick','contrast','sensitivity','fade','varyHeight','varyThick']);
+// Numeric AG_SIM_UI controls in web/index.html, not an open-ended engine option bag.
+const SIM_OPTIONS=Object.fromEntries(Object.entries({
+  simparticles:[
+    ['pSpAmount','Amount',10,200,100,5],['pSpLife','Lifetime',5,600,30,1],['pSpSize','Size',1,30,3,1],
+    ['pSpSpeed','Launch speed',10,200,10,5],['pSpDrag','Drag',0,100,100,1],['pSpGravity','Gravity',-100,100,-3,1],
+    ['pSpAttract','Centre pull',-100,100,0,1],['pSpSwirl','Swirl',-100,100,43,1],['pSpSpin','Emitter spin',-100,100,0,5],
+    ['pSpTurb','Turbulence',0,100,46,1],['pSpTurbScale','Turbulence scale',10,100,66,1],['pSpTrail','Trails',0,10000,55,1]
+  ],
+  simfluid:[
+    ['pSfJets','Jets',4,24,12,1],['pSfForce','Jet force',0,200,100,5],['pSfDye','Dye',0,200,100,5],
+    ['pSfRadius','Splat size',2,30,8,1],['pSfSwirl','Swirl',-100,100,40,1],['pSfSpin','Emitter spin',-100,100,0,5],
+    ['pSfVisc','Viscosity',0,100,15,1],['pSfFade','Dye fade',0,100,40,1],['pSfVort','Vorticity',0,100,45,1],
+    ['pSfIter','Pressure iterations',8,48,24,2],['pSfShade','Shading',0,100,55,1]
+  ],
+  simsmoke:[
+    ['pSmSpeed','Smoke speed',5,150,25,5],['pSmJets','Burners',3,24,10,1],['pSmEmit','Output',0,200,100,5],
+    ['pSmHeat','Heat',0,200,100,5],['pSmBuoy','Buoyancy',0,200,100,5],['pSmCool','Cooling',0,100,35,1],
+    ['pSmDiss','Dissipation',0,100,32,1],['pSmVort','Vorticity',0,100,55,1],['pSmTurb','Turbulence',0,100,30,1],
+    ['pSmSpin','Emitter spin',-100,100,0,5],['pSmWind','Wind',-100,100,0,1],['pSmIter','Pressure iterations',8,48,24,2],
+    ['pSmLight','Light angle',0,360,135,5],['pSmLightI','Light',0,200,100,5],['pSmOpac','Density',20,300,100,5],
+    ['pSmShadow','Self-shadow',0,100,70,1],['pSmEmber','Glow',0,100,40,1]
+  ],
+  simsand:[
+    ['pSaGrain','Grain size',1,6,2,1],['pSaAmount','Emission',0,200,85,5],['pSaRadius','Source width',1,15,3,1],
+    ['pSaSpeed','Settling speed',10,300,120,5],['pSaGravity','Gravity',0,100,100,5],['pSaFriction','Friction',0,100,35,1],
+    ['pSaWind','Wind',-100,100,0,5],['pSaKick','Beat scatter',0,200,100,5]
+  ]
+}).map(([mode,rows])=>[mode,Object.fromEntries(rows.map(([key,label,min,max,value,step])=>
+  [key,{kind:'number',label,min,max,value,step}]))]));
+const simModes=mode=>Array.isArray(mode)?mode:[mode??TYPES.gpuParticles.props.mode.value];
+const simOptions=mode=>Object.assign({},...simModes(mode).map(m=>own(SIM_OPTIONS,m)?SIM_OPTIONS[m]:{}));
+const activeSimModes=p=>[...new Set(p.layers.flatMap(layer=>layer.nodes.filter(n=>n.type==='gpuParticles').map(n=>n.props.mode)))];
 const RULES=[
   'Edits are an atomic ordered array. IDs are project-wide; connections stay inside one layer.',
-  'Disconnect an occupied input before connecting its replacement. No cycles or implicit rewiring.',
+  'Disconnect an occupied input before connecting its replacement. Repeating the exact connection is a no-op. No cycles or implicit rewiring.',
   'Removing a node bridges exactly one incoming and one outgoing connection; disconnect branches explicitly first.',
   'addLayer creates an empty graph. Add an output and connect visual nodes to make it visible.',
   'Only active/requested types have detailed controls. Request types to discover more; omitted addNode props use engine defaults.',
+  'GPU controls are simulation-specific. Use only listed opts keys; patches preserve siblings. Change mode, then inspect again for its controls.',
   'Imported media stays local and is read-only. No imports, code, shader, arbitrary options, Sine/Fractal/Cellular visuals.',
   'Use setCamera for the scene camera. The sine LFO and fixed Math arithmetic are controls, not custom code.',
   'Cloner counts multiply X*Y*Z (linear uses X). Mesh detail multiplies triangle cost; actual meshes can lower the runtime instance cap.',
@@ -44,9 +78,16 @@ function controlSchema(spec){
   },['c'])};
   return null;
 }
-function controls(type){
+function controls(type,mode){
   safeType(type);
   return Object.fromEntries(Object.entries(TYPES[type].props).flatMap(([key,spec])=>{
+    if(type==='gpuParticles'){
+      if(GPU_LINE_PROPS.has(key)||spec.sims&&!simModes(mode).some(m=>spec.sims.includes(m)))return [];
+      if(key==='opts'){
+        const options=simOptions(mode);
+        return Object.keys(options).length?[[key,shape(Object.fromEntries(Object.entries(options).map(([k,s])=>[k,controlSchema(s)])))]]:[];
+      }
+    }
     const schema=controlSchema(spec);if(!schema)return [];
     if(key==='mode'&&['waveform2d','waveform3d'].includes(type))
       schema.enum=schema.enum.filter(mode=>![...BLOCKED_MODES,'custom','model'].includes(mode));
@@ -91,17 +132,19 @@ function selected(project,types){
 }
 function safeProps(n){
   if(!SAFE.includes(n.type))return {};
-  const keys=controls(n.type);
-  return Object.fromEntries(Object.entries(n.props).filter(([key])=>own(keys,key)).map(([key,value])=>[key,copy(value)]));
+  const keys=controls(n.type,n.props.mode),options=n.type==='gpuParticles'?simOptions(n.props.mode):{};
+  return Object.fromEntries(Object.entries(n.props).filter(([key])=>own(keys,key)).map(([key,value])=>[key,
+    key==='opts'?Object.fromEntries(Object.entries(value).filter(([k,v])=>own(options,k)&&v!==options[k].value)):copy(value)]));
 }
-function ports(type){
-  const props=controls(type);
+function ports(type,mode){
+  const props=controls(type,mode);
   return Object.fromEntries(Object.entries(inputsOf(type)).filter(([key])=>own(TYPES[type].inputs,key)||own(props,key)));
 }
 
 /**
  * JSON-safe graph evidence for a model, never a project serialization.
- * Media keys, names, data, paths, code and opaque legacy look/option objects are omitted.
+ * Media keys, paths, code and opaque legacy look/options are omitted; only active,
+ * allowlisted simulation options with nondefault values are described.
  */
 export function describeDesign(project){
   const p=validate(copy(project)),s=p.settings;
@@ -122,7 +165,7 @@ export function describeDesign(project){
 
 /** Discover all safe types, expanding typed parameters and ports only on demand. */
 export function designCatalog(project,types=[]){
-  const p=validate(copy(project)),detail=selected(p,types);
+  const p=validate(copy(project)),detail=selected(p,types),active=activeSimModes(p),modes=active.length?active:simModes();
   return {rules:RULES.slice(),limits:{...LIMITS,fxCostPerLayer:FX_BUDGET,maxEdits:256,maxPaletteStops:MAX_STOPS,
     cloneInstances:copy(CLONE_CAP),cloneTriangles:copy(CLONE_TRIANGLES),networkInstances:NETWORK_CAP},
     camera:copy(CAMERA),layer:{opacity:{type:'number',minimum:0,maximum:1},visible:{type:'boolean'},blend:{type:'string',enum:LAYER_BLENDS.slice()}},
@@ -130,8 +173,11 @@ export function designCatalog(project,types=[]){
       const t=TYPES[type];
       return {type,name:t.label,description:t.description.split(/(?<=\.)\s/)[0],category:t.category,
         ...(MEDIA.has(type)&&{existingOnly:true}),renderCost:FX_COST[type]||0,
-        ...(detail.has(type)&&{inputs:ports(type),outputs:copy(t.outputs),
-          controls:Object.fromEntries(Object.entries(controls(type)).map(([key,schema])=>[key,{...schema,
+        ...(detail.has(type)&&{...(type==='gpuParticles'&&{activeModes:modes.slice()}),inputs:ports(type,modes),outputs:copy(t.outputs),
+          controls:Object.fromEntries(Object.entries(controls(type,modes)).map(([key,schema])=>[key,{...schema,
+            ...(type==='gpuParticles'&&key==='opts'&&{properties:Object.fromEntries(Object.entries(schema.properties).map(([k,s])=>
+              [k,{...s,title:simOptions(modes)[k].label,default:simOptions(modes)[k].value,sims:modes.filter(m=>own(simOptions(m),k))}]))}),
+            ...(type==='gpuParticles'&&t.props[key].sims&&{sims:t.props[key].sims.slice()}),
             title:t.props[key].label,default:copy(t.props[key].value),...(t.props[key].step&&{step:t.props[key].step})}]))})};
     })};
 }
@@ -151,11 +197,16 @@ export function designEditSchema(project,types=[],{refRoot='#',maxItems=256,spar
   if(!Number.isInteger(maxItems)||maxItems<1||maxItems>256)throw Error('Schema maxItems must be an integer in 1..256');
   if(typeof sparse!=='boolean')throw Error('Schema sparse must be boolean');
   if(typeof bindNodes!=='boolean')throw Error('Schema bindNodes must be boolean');
-  const p=validate(copy(project)),detail=selected(p,types),defs={};
-  const single=properties=>({oneOf:Object.entries(properties).map(([key,schema])=>shape({[key]:schema},[key]))});
+  const p=validate(copy(project)),detail=selected(p,types),defs={},active=activeSimModes(p),modes=active.length?active:simModes();
+  const single=properties=>({oneOf:Object.entries(properties).map(([key,schema])=>
+    shape({[key]:key==='opts'?single(schema.properties):schema},[key]))});
   for(const type of detail){
-    const props=controls(type);
+    const props=controls(type,modes);
     defs[type]=sparse&&Object.keys(props).length?single(props):shape(props);
+  }
+  if(bindNodes&&detail.has('gpuParticles'))for(const mode of modes){
+    const props=controls('gpuParticles',mode);
+    defs['gpuParticles_'+mode]=modes.length===1?{$ref:refRoot+'/$defs/gpuParticles'}:sparse?single(props):shape(props);
   }
   const op=(name,properties,required=Object.keys(properties))=>shape({op:{const:name},...properties},['op',...required]);
   const endpoint={layer:ID,from:ID,out:ID,to:ID,input:ID};
@@ -166,7 +217,8 @@ export function designEditSchema(project,types=[],{refRoot='#',maxItems=256,spar
   const anyProps=[...detail].filter(type=>!sparse||defs[type].oneOf).map(ref);
   const targets=p.layers.flatMap(layer=>layer.nodes.map(node=>({layer:layer.id,node})));
   const setNodes=bindNodes?targets.filter(({node})=>detail.has(node.type)&&(!sparse||defs[node.type].oneOf))
-    .map(({layer,node})=>op('setNode',{layer:{const:layer},node:{const:node.id},props:ref(node.type)})):
+    .map(({layer,node})=>op('setNode',{layer:{const:layer},node:{const:node.id},
+      props:ref(node.type==='gpuParticles'?'gpuParticles_'+node.props.mode:node.type)})):
     !sparse||anyProps.length?[op('setNode',{layer:ID,node:ID,props:anyProps.length?{anyOf:anyProps}:shape({})})]:[];
   const removeNodes=bindNodes?targets.map(({layer,node})=>op('removeNode',{layer:{const:layer},node:{const:node.id}})):
     [op('removeNode',{layer:ID,node:ID})];
@@ -388,20 +440,23 @@ export function applyDesignEdits(project,edits,context={prompt:''}){
       const layer=own(e,'layer')&&p.layers.find(l=>l.id===e.layer);
       if(own(e,'layer')&&!layer)throw Error('Missing layer: '+e.layer);
       if(e.op==='setNode'){
-        const n=getNode(layer,e.node);check(e.props,shape(controls(n.type)),'props');
-        Object.assign(n.props,copy(e.props));safeNode(n);
+        const n=getNode(layer,e.node);check(e.props,shape(controls(n.type,e.props?.mode??n.props.mode)),'props');
+        const props=copy(e.props);
+        if(n.type==='gpuParticles'&&own(props,'opts'))props.opts={...n.props.opts,...props.opts};
+        Object.assign(n.props,props);safeNode(n);
       }else if(e.op==='addNode'){
         safeType(e.type,true);unique(e.id);
         const props=own(e,'props')?e.props:{};
-        check(props,shape(controls(e.type)),'props');
+        check(props,shape(controls(e.type,props?.mode)),'props');
         layer.nodes.push({...node(e.type,40+layer.nodes.length*30,70,props),id:e.id});
       }else if(e.op==='removeNode')removeNode(layer,e.node);
       else if(e.op==='connect'||e.op==='disconnect'){
         const from=getNode(layer,e.from),to=getNode(layer,e.to);
         if(e.op==='connect'){
           safeNode(from);safeNode(to);
-          if(!own(TYPES[from.type].outputs,e.out)||!own(ports(to.type),e.input))throw Error('Unknown or forbidden port');
-          layer.edges.push({from:e.from,out:e.out,to:e.to,input:e.input});
+          if(!own(TYPES[from.type].outputs,e.out)||!own(ports(to.type,to.props.mode),e.input))throw Error('Unknown or forbidden port');
+          if(!layer.edges.some(edge=>['from','out','to','input'].every(key=>edge[key]===e[key])))
+            layer.edges.push({from:e.from,out:e.out,to:e.to,input:e.input});
         }else{
           const index=layer.edges.findIndex(edge=>['from','out','to','input'].every(key=>edge[key]===e[key]));
           if(index<0)throw Error('Missing connection');

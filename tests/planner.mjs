@@ -19,7 +19,7 @@ bad({features:[{type:'tunnel',props:{}}]});
 bad({features:[{type:'lens',props:{}},{type:'grade',props:{}},{type:'bloom',props:{}}]});
 bad({palette:['javascript:bad','#ffffff']});
 assert.throws(()=>validateRecipe(recipe,{...context,prompt:'sphere, no lens'}),/excluded effect/);
-assert.throws(()=>validateRecipe({...recipe,hero:'simfluid',properties:{},features:[]},{...context,prompt:'',webgpu:false}),/WebGPU/);
+assert.throws(()=>validateRecipe({...recipe,hero:'simfluid',properties:{},features:[]},{...context,prompt:'fluid',webgpu:false}),/WebGPU/);
 assert(!supportsFeature('wave','oscilloscope'));
 assert(supportsFeature('fieldEffector','simcloner'));
 const catalog=planningCatalog(featureCatalog());
@@ -28,6 +28,14 @@ assert(!catalog.heroes.some(h=>['fractal','cellular','custom','model'].includes(
 assert.throws(()=>validateRecipe(recipe,{...context,prompt:'',recent:['sphere']}),/last three/);
 assert.throws(()=>validateRecipe(recipe,{...context,prompt:'',rejectedHeroes:['sphere']}),/rejected concepts/);
 assert.doesNotThrow(()=>validateRecipe(recipe,{...context,rejectedHeroes:['sphere']}),'A temporary automatic cooldown must not override an explicit subject');
+assert.throws(()=>validateRecipe({...recipe,hero:'linear',properties:{},features:[]},{...context,prompt:''}),/spatial composition/);
+assert.doesNotThrow(()=>validateRecipe({...recipe,hero:'linear',properties:{},features:[]},{...context,prompt:'linear waveform'}));
+assert.throws(()=>validateRecipe({...recipe,hero:'simfluid',properties:{},features:[]},{...context,prompt:''}),/spatial composition/);
+assert.doesNotThrow(()=>validateRecipe({...recipe,hero:'simfluid',properties:{},features:[]},{...context,prompt:'fluid'}));
+assert.throws(()=>validateRecipe({...recipe,features:[{type:'wave',props:{}}]},{...context,prompt:''}),/Incompatible/);
+for(const feature of catalog.features.filter(f=>supportsFeature(f.type,'sphere')&&!supportsFeature(f.type,'simcloner')))
+  assert.throws(()=>validateRecipe({...recipe,features:[{type:feature.type,props:{}}]},{...context,prompt:''}),/Incompatible/,
+    'Automatic object polish must remain compatible with its developed Cloner composition');
 const modelSuggestions={...clone(recipe),properties:{outlineOpacity:100},
   features:[{type:'wave',props:{amount:25}},{type:'bulge',props:{amount:15}}]};
 const compiled=compileRecipe(modelSuggestions,context);
@@ -68,7 +76,7 @@ for(const feature of catalog.features){
   const hero=catalog.heroes.find(h=>h.features.includes(feature.type)).id,v=VOCAB[feature.type];
   const energy=Math.max(v.E[0],Math.min(v.E[1],50));
   const r=validateRecipe({...recipe,hero,properties:{},features:[{type:feature.type,props:{}}]},
-    {prompt:'',energy,section:'drop'});
+    {prompt:'an explicit feature study',energy,section:'drop'});
   const type=hero==='simcloner'?'cloner':Object.entries(MODES).find(([,modes])=>modes.some(([mode])=>mode===hero))?.[0]||hero;
   const audio=node('audioIn'),visual=node(type,200,0,type==='cloner'?{}:{mode:hero}),output=node('output',600,0);
   const g={id:'feature-'+feature.type,name:feature.type,visible:true,opacity:1,blend:'source-over',nodes:[audio,visual,output],
@@ -167,6 +175,12 @@ const many=Array.from({length:300},(_,i)=>({recipe:{...recipe,name:'Recipe '+i},
 planner.recipes=many;
 assert(planner.experience(context,{catalog:planningCatalog(featureCatalog())}).length<many.length);
 assert.equal(planner.recipes.length,300,'Model context retrieval does not trim the stored recipe bank');
+await planner.connect();
+responses.push({recipes:[recipe]});
+await planner.propose(context);
+const ratedExperience=JSON.parse(requests.at(-1).body.messages[1].content).experience;
+assert(ratedExperience.length&&ratedExperience.every(e=>e.rating===1),
+  'Planning retains user-rated examples without reinforcing its own unrated output');
 const designedStorage=new Map(),designedPlanner=new Planner({catalog:()=>featureCatalog(),
   storage:{getItem:k=>designedStorage.get(k),setItem:(k,v)=>designedStorage.set(k,v)},fetch:request});
 const designedCandidate={...candidate,project:validate({...project(),layers:[wired]}),design:{steps:[{action:'edit',reason:'Define the surface'}]}};

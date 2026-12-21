@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {designScene,DesignKnowledge,featureExample} from '../pro/designer.js';
+import {designScene,designIssues,DesignKnowledge,featureExample} from '../pro/designer.js';
 import {node,validate,SCENE_DEFAULTS} from '../pro/graph.js';
 
 const make=(id,type,props={})=>({...node(type,0,0,props),id});
@@ -99,4 +99,35 @@ responses.push({action:'edit',candidate:0,reason:'Balance the key light',
 assert.equal(await designScene(planner,{rendered:[expensive],accepted:[expensive]},context,options),null);
 assert(JSON.parse(calls.at(-1)[1].content).feedback.includes('image-effect budget'));
 assert.equal(renders.length,before,'An over-budget layer still cannot reach the renderer');
+assert(designIssues(scene,{prompt:''}).some(issue=>issue.includes('bare solid primitive')));
+assert.deepEqual(designIssues(scene,{prompt:'a minimal solid sphere'}),[],'Explicitly requested minimal sculpture remains allowed');
+const disconnected=structuredClone(scene);
+disconnected.layers[0].nodes.push(make('unused','waveform2d'));
+assert(designIssues(disconnected).some(issue=>issue.includes('bare solid primitive')),'An unconnected renderer cannot make a primitive developed');
+responses.push({action:'edit',candidate:0,reason:'Add a material layer',
+  edits:[{op:'addLayer',id:'material-layer',name:'Material'},
+    {op:'addNode',layer:'material-layer',id:'material',type:'material',props:{display:'solid'}}]},
+  {action:'edit',candidate:0,reason:'Refine the connected light instead',
+    edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'accept',candidate:0,reason:'The connected scene is resolved'});
+const repaired=await designScene(planner,audition,context,options);
+assert(repaired,'An incomplete-layer proposal must receive repair feedback rather than abort the whole audition');
+assert.equal(repaired.project.layers.length,1);
+assert(JSON.parse(calls.at(-2)[1].content).feedback.includes('connected to an Output'));
+responses.push({action:'edit',candidate:0,reason:'Try a different light',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'edit',candidate:0,reason:'Repair the failing treatment',
+    edits:[{op:'setNode',layer:'L',node:'light',props:{key:140}}]},
+  {action:'accept',candidate:0,reason:'The revised treatment rendered'});
+let attempts=0;
+assert(await designScene(planner,audition,context,{...options,render:async project=>{
+  if(!attempts++)throw Error('Controlled renderer failure');
+  return render(project);
+}}),'A failed rendered edit must allow a bounded repair without replacing the current scene');
+responses.push({action:'edit',candidate:0,reason:'Increase the light',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'accept',candidate:0,reason:'The sphere is bright'},
+  {action:'reject',reason:'The bare primitive remains unfinished'});
+assert.equal(await designScene(planner,audition,{...context,prompt:''},options),null,
+  'Changing one light cannot qualify a bare automatic primitive as a finished composition');
 console.log('Direct scene editing, rendered critique, rejection, cancellation and visual knowledge passed');

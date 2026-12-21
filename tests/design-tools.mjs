@@ -79,7 +79,9 @@ reject([{op:'addLayer',id:'hero',name:'Collision'}],/Duplicate ID/);
 reject([{op:'addLayer',id:'empty',name:'  '}],/blank/);
 reject(Array.from({length:LIMITS.layers},(_,i)=>({op:'addLayer',id:'extra'+i,name:'Extra'})),/1–4/);
 
-reject([connect('hero','shape','colors','shape')],/one connection/);
+assert.deepEqual(applyDesignEdits(base,[connect('hero','shape','colors','shape')]),base,
+  'Repeating an exact connection is an idempotent operation');
+reject([connect('hero','shape','out','image')],/one connection/);
 reject([connect('colors','shape','hero','mask')],/Cycle/);
 reject([connect('hero','object','sound','gain')],/Type mismatch/);
 reject([connect('sound','audio','hero','missing')],/port/);
@@ -301,6 +303,83 @@ const nextRound=designEditSchema(applyDesignEdits(bindingProject,[add('new-mater
 assert(nextRound.items.oneOf.some(s=>s.properties.op.const==='setNode'&&s.properties.node.const==='new-material'&&
   s.properties.layer.const==='scene'&&s.properties.props.$ref==='#/$defs/material'),
   'Regenerating the schema exposes newly created node targets');
+const surface=applyDesignEdits(base,[
+  add('surface','gpuParticles',{mode:'simparticles',opts:{pSpAmount:100,pSpSize:12},particleSurfaceFlow:true}),
+  connect('hero','object','surface','emit'),connect('sound','audio','surface','audio'),
+  disconnect('hero','shape','colors','shape'),connect('surface','shape','colors','shape')
+]);
+const surfaceSnapshot=clone(surface),amountPatch=[change('surface',{opts:{pSpAmount:90}})],amountSnapshot=clone(amountPatch);
+const adjustedSurface=applyDesignEdits(surface,amountPatch);
+assert.deepEqual(adjustedSurface.layers[0].nodes.find(n=>n.id==='surface').props.opts,{pSpAmount:90,pSpSize:12},
+  'Sparse simulation option patches preserve sibling options');
+const redundantEmitter=applyDesignEdits(surface,[
+  change('surface',{opts:{pSpAmount:90}}),connect('hero','object','surface','emit'),connect('hero','object','surface','emit')
+]);
+assert.deepEqual(redundantEmitter,adjustedSurface,
+  'Repeated existing emitter connections preserve preceding real edits without duplicating edges');
+reject([change('surface',{opts:{pSpAmount:90}}),connect('hero','shape','surface','emit')],/one connection/,surface);
+reject([change('surface',{opts:{pSpAmount:90}}),add('other-source','waveform3d'),
+  connect('other-source','object','surface','emit')],/one connection/,surface);
+assert.deepEqual(surface,surfaceSnapshot);
+assert.deepEqual(amountPatch,amountSnapshot);
+const sequential=applyDesignEdits(surface,[change('surface',{opts:{pSpAmount:90}}),change('surface',{opts:{pSpLife:60}})]);
+assert.deepEqual(sequential.layers[0].nodes.find(n=>n.id==='surface').props.opts,{pSpAmount:90,pSpSize:12,pSpLife:60});
+for(const opts of [{invented:1},{pSfForce:90},{pSpAmount:'90'},{pSpAmount:Infinity},{pSpSize:31},{pSpSize:0},
+  {pSpAmount:{code:'anything'}},JSON.parse('{"__proto__":123}'),{constructor:12}])
+  reject([change('surface',{opts})],/forbidden property|finite number/,surface);
+reject([change('surface',{opts:[]})],/must be an object/,surface);
+for(const key of ['density','height','thick','fluidResolution'])
+  reject([change('surface',{[key]:100})],/forbidden property/,surface);
+const fluid=applyDesignEdits(surface,[change('surface',{mode:'simfluid'})]);
+reject([change('surface',{fluidResolution:64})],/forbidden property/,fluid);
+reject([change('surface',{particleSpread:25})],/forbidden property/,fluid);
+reject([change('surface',{moveX:10})],/forbidden property/,fluid);
+reject([change('surface',{opts:{pSpAmount:90}})],/forbidden property/,fluid);
+const adjustedFluid=applyDesignEdits(fluid,[change('surface',{opts:{pSfForce:80,pSfIter:16}})]);
+assert.equal(adjustedFluid.layers[0].nodes.find(n=>n.id==='surface').props.opts.pSfForce,80);
+assert.equal(adjustedFluid.layers[0].nodes.find(n=>n.id==='surface').props.opts.pSpSize,12,
+  'Inactive existing mode options remain preserved, but cannot be patched');
+const volume=applyDesignEdits(surface,[change('surface',{mode:'simfluid3d',fluidResolution:64,fluidRate:200})]);
+assert.equal(volume.layers[0].nodes.find(n=>n.id==='surface').props.fluidResolution,64);
+reject([change('surface',{opts:{pSfForce:80}})],/forbidden property/,volume);
+reject([add('wrong-default','gpuParticles',{opts:{pSpAmount:90}})],/forbidden property/);
+reject([add('wrong-mode','gpuParticles',{mode:'simparticles',fluidResolution:64})],/forbidden property/);
+const surfaceCatalog=designCatalog(surface).features.find(f=>f.type==='gpuParticles');
+assert.deepEqual(surfaceCatalog.activeModes,['simparticles']);
+assert.equal(surfaceCatalog.controls.opts.properties.pSpAmount.minimum,10);
+assert.equal(surfaceCatalog.controls.opts.properties.pSpAmount.maximum,200);
+assert.equal(surfaceCatalog.controls.opts.properties.pSpSize.maximum,30);
+assert(!surfaceCatalog.controls.opts.properties.pSfForce);
+assert(!surfaceCatalog.controls.fluidResolution&&!surfaceCatalog.controls.density&&!surfaceCatalog.controls.height&&!surfaceCatalog.controls.thick);
+assert(!surfaceCatalog.inputs.fluidResolution&&!surfaceCatalog.inputs.density);
+const fluidCatalog=designCatalog(fluid).features.find(f=>f.type==='gpuParticles');
+assert(fluidCatalog.controls.opts.properties.pSfForce&&!fluidCatalog.controls.opts.properties.pSpAmount);
+assert(!fluidCatalog.controls.fluidResolution&&!fluidCatalog.controls.particleSpread);
+const volumeCatalog=designCatalog(volume).features.find(f=>f.type==='gpuParticles');
+assert(volumeCatalog.controls.fluidResolution&&!volumeCatalog.controls.opts);
+const surfaceSchema=designEditSchema(surface,[],{sparse:true,bindNodes:true,maxItems:12,refRoot:'#/properties/edits'});
+assert(resolvedReferences({type:'object',properties:{edits:surfaceSchema}})>0);
+const boundSurface=surfaceSchema.items.oneOf.find(s=>s.properties.op.const==='setNode'&&s.properties.node.const==='surface');
+assert.equal(boundSurface.properties.props.$ref,'#/properties/edits/$defs/gpuParticles_simparticles');
+const surfaceDefinition=surfaceSchema.$defs.gpuParticles_simparticles;
+const surfaceChoices=(surfaceDefinition.$ref?surfaceSchema.$defs.gpuParticles:surfaceDefinition).oneOf;
+const optionChoices=surfaceChoices.find(s=>s.properties.opts).properties.opts.oneOf;
+assert(optionChoices.every(s=>Object.keys(s.properties).length===1&&s.required[0]===Object.keys(s.properties)[0]),
+  'Sparse inference emits one allowlisted option inside one opts property');
+assert(optionChoices.some(s=>s.properties.pSpAmount?.maximum===200));
+assert(!surfaceChoices.some(s=>s.properties.fluidResolution||s.properties.density));
+const mixed=applyDesignEdits(surface,[add('volume','gpuParticles',{mode:'simfluid3d'})]);
+const mixedSchema=designEditSchema(mixed,[],{bindNodes:true});
+assert(mixedSchema.$defs.gpuParticles_simparticles.properties.opts.properties.pSpAmount);
+assert(!mixedSchema.$defs.gpuParticles_simparticles.properties.fluidResolution);
+assert(mixedSchema.$defs.gpuParticles_simfluid3d.properties.fluidResolution);
+assert(!mixedSchema.$defs.gpuParticles_simfluid3d.properties.opts);
+const legacySurface=clone(adjustedSurface);
+legacySurface.layers[0].nodes.find(n=>n.id==='surface').props.opts.unlistedLegacyKnob=1234;
+const surfaceEvidence=describeDesign(legacySurface).layers[0].nodes.find(n=>n.id==='surface').props;
+assert.deepEqual(surfaceEvidence.opts,{pSpAmount:90,pSpSize:12});
+assert(!Object.hasOwn(surfaceEvidence,'fluidResolution')&&!Object.hasOwn(surfaceEvidence,'density'),
+  'Descriptions expose only active typed options, not raw legacy bags or irrelevant waveform controls');
 
 const colored=applyDesignEdits(base,[change('colors',{stops:parse('red and blue').colors.map(c=>({c,auto:false}))})]);
 assert.doesNotThrow(()=>applyDesignEdits(colored,[{op:'setCamera',props:{zoom:10}}],{prompt:'red and blue sphere'}));

@@ -1,7 +1,8 @@
 import json
 import os
+import time
 from urllib.parse import urljoin
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 
 with sync_playwright() as p:
@@ -11,6 +12,15 @@ with sync_playwright() as p:
         args=["--ignore-gpu-blocklist"],
     )
     page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.add_init_script("""(() => {
+      const random=crypto.getRandomValues.bind(crypto);let seed=0x5eed1234;
+      crypto.getRandomValues=values=>{
+        if(values instanceof Uint32Array&&values.length===1){
+          seed=(Math.imul(seed,1664525)+1013904223)>>>0;values[0]=seed;return values;
+        }
+        return random(values);
+      };
+    })()""")
     errors, requests, held = [], [], []
     mode = {"value": "good"}
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -37,30 +47,43 @@ with sync_playwright() as p:
                     "candidate": 999 if mode["value"] == "bad-winner" else len(data["candidates"]) - 1,
                     "reason": "Controlled highlights and a readable silhouette",
                 }
-                if mode["value"] in ["good", "edit", "scale", "budget", "reject-edited", "hold-edited"] and not edited:
+                if mode["value"] in ["good", "edit", "scale", "budget", "reject-edited", "hold-edited", "repeat", "sculpture", "surface"] and not edited:
+                    cloner = data.get("stage") != "sketch" and any(
+                        n["id"] == "ap-r0" and n["type"] == "cloner"
+                        for n in data["candidates"][0]["scene"]["layers"][0]["nodes"])
                     sphere = data.get("stage") == "sketch" or any(
                         n["id"] == "ap-r0" and n["type"] == "waveform3d"
                         for n in data["candidates"][0]["scene"]["layers"][0]["nodes"])
                     action = {"action": "edit", "candidate": 0, "reason": "Recover structure and frame the surface deliberately",
                               "edits": [*([{"op": "setNode", "layer": "ap-L0", "node": "ap-r0",
                                             "props": {"render": "waveform"}}] if sphere else []),
-                                        {"op": "setNode", "layer": "ap-L0", "node": "ap-r0", "props": {"thick": 1.25}},
+                                        {"op": "setNode", "layer": "ap-L0", "node": "ap-r0", "props": {"cloneSpin": 10} if cloner else {"thick": 3}},
                                         {"op": "setCamera", "props": {"turn": 20}},
                                         {"op": "setCamera", "props": {"tilt": 18}}]}
                     if mode["value"] == "scale":
                         action["edits"] = [{"op": "setNode", "layer": "ap-L0", "node": "ap-r0", "props": {"size": 75}}]
+                    if mode["value"] == "surface":
+                        action["edits"] = [{"op": "setNode", "layer": "ap-L0", "node": "ap-r0",
+                                            "props": {"opts": {"pSpAmount": 90}}}]
                 if action["action"] == "reject":
                     action.pop("candidate", None)
                 elif data.get("stage") == "sketch":
-                    action = {"action": "select", "candidate": 999 if mode["value"] == "bad-winner" else len(data["candidates"]) - 1,
+                    readable = [i for i, candidate in enumerate(data["candidates"]) if candidate["rendering"]["accepted"]]
+                    action = {"action": "select", "candidate": 999 if mode["value"] == "bad-winner" else (readable[-1] if readable else len(data["candidates"]) - 1),
                               "reason": "Develop the most readable starting composition"}
                 result = {"message": {"content": json.dumps(action)}}
             else:
                 context = data["context"]
+                if mode["value"] == "repeat":
+                    time.sleep(10)
                 hero = "sphere" if "sphere" in context["prompt"] else "circle"
                 if not context["prompt"]:
                     available = {h["id"] for h in data["catalog"]["heroes"]}
-                    hero = next(h for h in ["circle", "sphere", "linear", "concentric", "spiral", "torus", "knot"] if h in available)
+                    hero = next(h for h in ["sphere", "torus", "knot", "cube", "ico", "pyramid", "cone", "simcloner"] if h in available)
+                if mode["value"] == "sculpture":
+                    hero = "cone"
+                if mode["value"] == "surface":
+                    hero = "simparticles"
                 recipes = [{
                     "name": "Model composition " + str(i),
                     "hero": hero,
@@ -71,9 +94,19 @@ with sync_playwright() as p:
                                  {"type": "wave", "props": {"amount": 25}},
                                  {"type": "bulge", "props": {"amount": 15}}],
                 } for i in range(3)]
+                if not context["prompt"]:
+                    for recipe in recipes:
+                        recipe["features"] = [{"type": "lens", "props": {"vignette": 40}}]
                 if mode["value"] == "budget":
                     for recipe in recipes:
                         recipe["features"].append({"type": "grade", "props": {}})
+                if mode["value"] == "sculpture":
+                    for recipe in recipes:
+                        recipe["properties"]["render"] = "normal"
+                        recipe["features"] = [{"type": "lens", "props": {"vignette": 40}}]
+                if mode["value"] == "surface":
+                    for recipe in recipes:
+                        recipe["properties"] = {}
                 if mode["value"] == "bad-plan":
                     for recipe in recipes:
                         recipe["hero"] = "fractal"
@@ -116,10 +149,39 @@ with sync_playwright() as p:
             page.evaluate("prompt=>pro.autopilot.create(prompt)", prompt)
         page.wait_for_function("!pro.autopilot.status().auditioning", timeout=120000)
         status = page.evaluate("pro.autopilot.status()")
+        if status["quality"]["status"] != expected:
+            print("Designer feedback:", [
+                {key: data.get(key) for key in ["stage", "feedback", "history"]}
+                for r in requests if r["path"] == "chat"
+                for data in [json.loads(r["body"]["messages"][1]["content"])]
+                if "stage" in data][-3:], flush=True)
         assert status["quality"]["status"] == expected, status
         if expected == "selected":
             page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
         return status
+
+    def surface_case():
+        mode["value"] = "surface"
+        surface = create("")
+        assert surface["quality"]["recipe"]["hero"] == "simparticles"
+        assert page.evaluate("""() => pro.getProject().layers.some(g=>{
+          if(!g.visible||g.opacity<=.5)return false;
+          const particle=g.nodes.find(n=>n.type==='gpuParticles');
+          return particle?.props.space==='3d'&&particle.props.particleSurfaceFlow&&
+            particle.props.opts.pSpAmount===90&&particle.props.opts.pSpSize===7&&
+            g.edges.some(e=>e.to===particle.id&&e.input==='emit'&&
+              g.nodes.some(n=>n.id===e.from&&n.type==='waveform3d'&&n.props.mode==='torus'));
+        })"""), "Automatic particle designs must render a framed 3D surface with effective, preserved simulation controls"
+        assert not page.evaluate("pro.getProject().settings.ground.enabled")
+        if os.environ.get("AUDIOGRAPH_ARTIFACTS"):
+            page.locator("#preview").screenshot(path=os.path.join(os.environ["AUDIOGRAPH_ARTIFACTS"], "autopilot-developed-surface.png"))
+
+    if os.environ.get("AUDIOGRAPH_CASE") == "surface":
+        page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:87,live:false})")
+        surface_case()
+        assert not errors, errors
+        browser.close()
+        raise SystemExit(0)
 
     selected = create("sphere, no glow", ui=True)
     assert selected["quality"]["source"] == "local-ai"
@@ -152,7 +214,7 @@ with sync_playwright() as p:
     assert page.evaluate("JSON.parse(localStorage.getItem('agpro.planner.v1')).recipes.at(-1).scene.layers.length") == 2
     page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:85})")
     create("")
-    assert page.evaluate("pro.autopilot.status().slots.some(s=>s.role===0&&s.layout==='circle')"), "Model, not the random prompt writer, chooses the automatic hero"
+    assert page.evaluate("pro.autopilot.status().quality.recipe.hero==='sphere'"), "Model, not the random prompt writer, chooses the automatic subject"
     chats = [r["body"] for r in requests if r["path"] == "chat"]
     assert any("experience" in r["messages"][1]["content"] and
                any(e["rating"] == 1 for e in json.loads(r["messages"][1]["content"]).get("experience", []))
@@ -172,7 +234,7 @@ with sync_playwright() as p:
     assert page.evaluate("pro.getProject().settings.camera.turn") == 20
     assert page.evaluate("pro.getProject().settings.camera.tilt") == 18
     assert page.evaluate("""pro.getProject().layers.some(g=>g.opacity>0&&g.nodes.some(n=>
-      n.type==='waveform3d'&&n.props.render==='waveform'&&n.props.thick===1.25))""")
+      n.type==='waveform3d'&&n.props.render==='waveform'&&n.props.thick===3))""")
     mode["value"] = "scale"
     scaled = create("sphere")
     baseline = next(r for r in scaled["quality"]["receipts"] if r["seed"] == scaled["quality"]["seed"])
@@ -226,6 +288,53 @@ with sync_playwright() as p:
         held.pop().fulfill(status=200, json={"message": {"content": '{"action":"accept","candidate":0,"reason":"stale"}'}})
         page.wait_for_timeout(150)
         assert page.evaluate("pro.getProject()") == before, pending
+    mode["value"] = "repeat"
+    page.evaluate("pro.autopilot.settings({changes:'everything',write:true,layers:'auto',every:8,gap:4,level:40,hold:false,trigger:'full',live:true})")
+    changes = page.evaluate("pro.autopilot.status().changes")
+    seen = []
+    for cycle in range(3):
+        try:
+            page.wait_for_function("count=>pro.autopilot.status().changes>count&&!pro.autopilot.status().fading", arg=changes, timeout=120000)
+        except PlaywrightTimeoutError:
+            print("Automatic cycle timeout:", page.evaluate("pro.autopilot.status()"),
+                  page.evaluate("pro.autopilot.planner.status()"), flush=True)
+            raise
+        current = page.evaluate("""() => ({
+          status:pro.autopilot.status(),
+          visuals:pro.getProject().layers.filter(g=>g.visible&&g.opacity>.5).flatMap(g=>
+            g.nodes.filter(n=>['waveform2d','waveform3d'].includes(n.type)).map(n=>n.props.mode))
+        })""")
+        print("Automatic cycle:", cycle + 1, current["status"]["changes"], current["status"]["quality"].get("recipe", {}).get("hero"), current["visuals"], flush=True)
+        changes = current["status"]["changes"]
+        hero = current["status"]["quality"]["recipe"]["hero"]
+        assert hero in current["visuals"], "Automatic changes must replace the visible graph, not just its prompt"
+        assert hero not in seen, "Consecutive automatic designs must advance beyond their recent heroes"
+        seen.append(hero)
+    page.evaluate("pro.autopilot.stop()")
+    mode["value"] = "sculpture"
+    page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:87,live:false})")
+    before_prompt = page.evaluate("pro.autopilot.status().prompt")
+    page.evaluate("pro.autopilot.change('groove',0.5)")
+    assert page.evaluate("pro.autopilot.status().prompt") == before_prompt, "Planning must not overwrite Describe with a random prompt for a scene that is not playing"
+    page.wait_for_function("!pro.autopilot.status().auditioning", timeout=120000)
+    sculpture = page.evaluate("pro.autopilot.status()")
+    assert sculpture["quality"]["status"] == "selected", sculpture
+    page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+    assert not page.evaluate("pro.getProject().settings.ground.enabled"), "A centered floating array cannot be cut in half by the default ground plane"
+    assert page.evaluate("pro.getProject().settings.camera.dof>0"), "Developed spatial scenes use their art-directed camera, not an inherited flat view"
+    assert page.evaluate("""() => pro.getProject().layers.some(g=>{
+      if(!g.visible||g.opacity<=.5)return false;
+      const connected=new Set(g.nodes.filter(n=>n.type==='output').map(n=>n.id));
+      for(const to of connected)for(const e of g.edges)if(e.to===to)connected.add(e.from);
+      const nodes=g.nodes.filter(n=>connected.has(n.id));
+      return nodes.some(n=>n.type==='cloner'&&n.props.countX>1)&&
+        nodes.some(n=>n.type==='waveform3d'&&n.props.mode==='cone')&&
+        nodes.some(n=>n.type==='soundEffector')&&nodes.some(n=>n.type==='fieldEffector');
+    })"""), (
+        "An autonomous solid concept must start from connected, audio-responsive spatial structure, not a bare cone")
+    if os.environ.get("AUDIOGRAPH_ARTIFACTS"):
+        page.locator("#preview").screenshot(path=os.path.join(os.environ["AUDIOGRAPH_ARTIFACTS"], "autopilot-developed-sculpture.png"))
+    surface_case()
     page.evaluate("pro.autopilot.planner.disconnect()")
     mode["value"] = "good"
     count = len(requests)

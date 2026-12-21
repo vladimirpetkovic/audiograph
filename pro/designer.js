@@ -1,11 +1,27 @@
 import {TYPES,SCENE_DEFAULTS,node,validate} from './graph.js';
-import {BLOCKED_MODES,visualFamily,FX_COST} from './autopilot.js';
+import {BLOCKED_MODES,visualFamily,FX_COST,isImageVisual} from './autopilot.js';
 import {REFERENCES} from './taste.js';
 import {describeDesign,designCatalog,designEditSchema,applyDesignEdits} from './design-tools.js';
 
 const copy=x=>structuredClone(x);
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const reason={type:'string',minLength:1,maxLength:500};
+function connectedVisuals(layer){
+  const connected=new Set(layer.nodes.filter(n=>n.type==='output').map(n=>n.id));
+  for(const to of connected)for(const edge of layer.edges)if(edge.to===to)connected.add(edge.from);
+  return layer.nodes.filter(n=>connected.has(n.id)&&(TYPES[n.type].engine||isImageVisual(n.type)));
+}
+export function designIssues(project,{prompt=''}={}){
+  const issues=[];
+  for(const layer of project.layers.filter(g=>g.visible&&g.opacity>0)){
+    const visuals=connectedVisuals(layer);
+    if(!visuals.length)issues.push('Layer '+layer.id+' needs a visual renderer connected to an Output. Add and connect a complete layer in one edit transaction.');
+    else if(!prompt.trim()&&visuals.length===1&&visuals[0].type==='waveform3d'&&visuals[0].props.render==='normal'&&
+      ['sphere','cube','cone','cylinder','pyramid','ico','tetrahedron'].includes(visuals[0].props.mode))
+      issues.push('Layer '+layer.id+' is only a bare solid primitive, not a developed composition. Build connected geometry, an arranged Cloner, or a structured waveform treatment; a light, palette or camera tweak is not enough.');
+  }
+  return issues;
+}
 function compactCatalog(project,types){
   const catalog=designCatalog(project,types);
   const compact=s=>s.type==='number'?[s.minimum,s.maximum]:s.enum||(s.type==='boolean'?'boolean':
@@ -37,6 +53,11 @@ Build purposeful form, hierarchy, depth, lighting, material and motion with the 
 The initial scenes are sketches, not finished work. Inspect feature controls when needed, then make concrete graph edits.
 Do not stack arbitrary effects. Create a coherent composition, with readable geometry and deliberate supporting layers.
 Reject featureless gradient blobs, muddy overlaps, obscured details, accidental clipping and unstable audio response.
+For autonomous designs, a bare sphere, cone or cube with a gradient is unfinished, even if it is well lit.
+Develop actual structure and motion; do not make a token lighting or camera change and call the primitive finished.
+2D generators remain 2D. Light and Material nodes belong in a connected 3D shape chain, not in an empty separate layer.
+gpuParticles simulations use mode-specific controls inside opts. Generic waveform density, height and thick do not set simulation population.
+For simparticles, edit one opts control per operation, e.g. {"opts":{"pSpAmount":90}}, or edit its connected source/forces. Inspect the active mode's bounds; do not confuse waveform detail with density.
 Coverage, saturation and high pixel scores alone do not make a good design.
 Each candidate image shows quiet, normal and peak audio from left to right. Compare all three, not just the brightest frame.
 Reference images teach tool behavior and craftsmanship: they are not candidates or a playlist to copy.
@@ -136,12 +157,12 @@ export async function designScene(planner,audition,context,{render,loadReference
     if(reference)references.push(reference);
   }
   planner.designReport=diagnostics;
-  let edits=0,inspections=0,repairs=0,feedback='',working=candidates.length===1;
-  for(let turn=0;turn<7;turn++){
+  let edits=0,invalidEdits=0,inspections=0,repairs=0,feedback='',working=candidates.length===1;
+  for(let turn=0;turn<9;turn++){
     signal?.throwIfAborted();if(!valid())throw new DOMException('Designer cancelled','AbortError');
     planner.setStatus('designing');
     const canEdit=edits<2,canInspect=inspections<2,canFinish=diagnostics.receipts.length>0;
-    const canAccept=canFinish&&candidates.some(c=>c.quality.accepted&&!planner.avoids?.(c));
+    const canAccept=canFinish&&candidates.some(c=>c.quality.accepted&&!planner.avoids?.(c)&&!designIssues(c.project,context).length);
     const visibleReferences=references.slice(-1);
     const sketch=!working;
     const payload={task:sketch?'Select the most promising sketch to develop, even if unfinished. This is not final acceptance. The next step gives you full scene controls.':
@@ -153,7 +174,7 @@ export async function designScene(planner,audition,context,{render,loadReference
       ...(!canFinish?{required:'Inspect controls if needed, then make a meaningful edit and assess its render before final judgment.'}:{}),
       ...(feedback?{feedback}:{}),
       candidates:candidates.map((c,index)=>({index,...(sketch?{recipe:c.recipe}:{scene:describeDesign(c.project)}),
-        rendering:{accepted:c.quality.accepted,reasons:c.quality.reasons}})),
+        rendering:{accepted:c.quality.accepted,reasons:c.quality.reasons,designIssues:designIssues(c.project,context)}})),
       ...(!sketch?{tools:compactCatalog(candidates[0].project,[...types])}:{}),
       references:visibleReferences.map((r,index)=>({name:r.name,description:r.description,
         features:[...new Set(r.scene.layers.flatMap(g=>g.nodes.map(n=>n.type)))],image:candidates.length+index})),
@@ -186,8 +207,9 @@ export async function designScene(planner,audition,context,{render,loadReference
       if(!canFinish)throw Error('Local designer must render an edited scene before acceptance');
       const selected=candidates[result.candidate];
       if(!Number.isInteger(result.candidate)||!selected)throw Error('Local designer selected an invalid candidate');
-      if(!selected.quality.accepted||planner.avoids?.(selected)){
-        feedback='This candidate cannot be accepted: '+(selected.quality.reasons.join(', ')||'previously marked Avoid');continue;
+      const issues=designIssues(selected.project,context);
+      if(!selected.quality.accepted||planner.avoids?.(selected)||issues.length){
+        feedback='This candidate cannot be accepted: '+([...selected.quality.reasons,...issues].join(', ')||'previously marked Avoid');continue;
       }
       planner.setStatus('ready');return {...selected,review:result.reason,design:diagnostics};
     }
@@ -212,16 +234,27 @@ export async function designScene(planner,audition,context,{render,loadReference
         throw Error('The design must preserve the explicitly selected layer count');
       if(JSON.stringify(describeDesign(project))===JSON.stringify(describeDesign(source.project)))
         throw Error('Every proposed value already equals its current value: '+JSON.stringify(result.edits)+'. Use different values or add a new feature; do not repeat this transaction.');
+      const incomplete=project.layers.find(g=>!connectedVisuals(g).length);
+      if(incomplete)throw Error('Layer '+incomplete.id+' needs a visual renderer connected to an Output. Add and connect a complete layer in one edit transaction.');
       for(const layer of project.layers){
         const cost=layer.nodes.reduce((sum,node)=>sum+(FX_COST[node.type]||0),0);
         if(cost>(context.energy>70?6:5))throw Error('Layer '+layer.id+' exceeds the real-time image-effect budget');
       }
     }catch(error){
       feedback='Edits were not applied: '+error.message;
-      history.push({action:'invalid-edit',applied:false,reason:result.reason,error:error.message});edits++;continue;
+      history.push({action:'invalid-edit',applied:false,reason:result.reason,error:error.message});
+      if(++invalidEdits>=2)edits=2;
+      continue;
     }
     edits++;
-    const rendered=await render(project,{source,edits:result.edits});
+    let rendered;
+    try{rendered=await render(project,{source,edits:result.edits});}
+    catch(error){
+      if(error.name==='AbortError'||!valid())throw error;
+      console.warn('Designer edit could not be rendered',error);
+      feedback='Edits could not be rendered and were not applied: '+error.message;
+      history.push({action:'invalid-edit',applied:false,reason:result.reason,error:error.message});continue;
+    }
     if(!valid())throw new DOMException('Designer cancelled','AbortError');
     if(!rendered){feedback='The edited scene did not render. Choose another approach.';continue;}
     diagnostics.receipts.push({reason:result.reason,...rendered.quality});
