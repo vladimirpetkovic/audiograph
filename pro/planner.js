@@ -2,6 +2,7 @@ import {TYPES,MODES,FORCE_KNOBS,validate} from './graph.js';
 import {BLOCKED_MODES,IMAGE_VISUALS,isImageVisual,rng,visualFamily,parse,assertGeneratable,FX_COST} from './autopilot.js';
 import {VOCAB} from './curator.js';
 import {describeDesign} from './design-tools.js';
+import {loadDesignHistory,saveDesignHistory} from './planner-store.js';
 
 const KEY='agpro.planner.v1',URL='http://127.0.0.1:11434',CONTEXT_TOKENS=16384;
 const copy=x=>structuredClone(x),object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -36,6 +37,13 @@ const sceneKey=scene=>JSON.stringify(stable({settings:scene.settings,layers:scen
     edges:g.edges.map(e=>({from:ids.get(e.from),out:e.out,to:ids.get(e.to),input:e.input})).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))};
 })}));
 const entryKey=entry=>entry.scene?'scene:'+sceneKey(entry.scene):recipeKey(entry.recipe);
+const sceneAssets=new Map();
+function memoryKey(entry){
+  const key=entryKey(entry);
+  if(key.length<2048)return key;
+  if(!sceneAssets.has(key))sceneAssets.set(key,'design:'+sceneAssets.size);
+  return sceneAssets.get(key);
+}
 
 function checkedProps(props,specs,path){
   if(!object(props))throw Error(path+' must be an object');
@@ -145,15 +153,15 @@ function budgetIssue(features,it,{energy=50,section='groove'}={}){
   return null;
 }
 
-function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[],rejectedHeroes=[]}={}){
+function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[],rejectedHeroes=[]}={},{authored=false}={}){
   if(!object(raw)||Object.keys(raw).some(k=>!Object.hasOwn(recipeSchema.properties,k))||
     typeof raw.name!=='string'||!raw.name.trim()||raw.name.length>80||!HEROES.includes(raw.hero))
     throw Error('Invalid planner recipe');
   const it=parse(prompt);assertGeneratable(it);
-  if(!automaticHero(raw.hero,{prompt}))throw Error('Choose a developed spatial composition for autonomous design; flat waveform studies remain available with a brief');
+  if(!authored&&!automaticHero(raw.hero,{prompt}))throw Error('Choose a developed spatial composition for autonomous design; flat waveform studies remain available with a brief');
   if(!webgpu&&(SIMS.includes(raw.hero)||raw.hero==='simcloner'))throw Error('Recipe requires WebGPU');
   if(it.visuals.length&&it.visuals[0].mode!==raw.hero)throw Error('Recipe changed the requested subject');
-  if(!prompt&&recentHeroes({recent,rejectedHeroes}).has(raw.hero))throw Error('Choose a hero outside the last three automatic compositions and recently rejected concepts');
+  if(!authored&&!prompt&&recentHeroes({recent,rejectedHeroes}).has(raw.hero))throw Error('Choose a hero outside the last three automatic compositions and recently rejected concepts');
   const alias={simparticles:'particles',simfluid:'fluid',simsmoke:'smoke',simcloner:'cloner'};
   if(it.no.has(raw.hero)||it.no.has(alias[raw.hero]))throw Error('Recipe uses an excluded subject');
   if(!Array.isArray(raw.palette)||raw.palette.length<2||raw.palette.length>8||raw.palette.some(c=>typeof c!=='string'||!/^#[0-9a-f]{6}$/i.test(c)))
@@ -174,8 +182,8 @@ function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[],rejectedHe
   });
   return {name:raw.name.trim(),hero:raw.hero,palette:raw.palette.map(c=>c.toLowerCase()),properties,features};
 }
-export function validateRecipe(raw,context={}){
-  const recipe=checkedRecipe(raw,context),issue=budgetIssue(recipe.features,parse(context.prompt),context);
+export function validateRecipe(raw,context={},options={}){
+  const recipe=checkedRecipe(raw,context,options),issue=budgetIssue(recipe.features,parse(context.prompt),context);
   if(issue)throw Error('Recipe exceeds the '+issue);
   return recipe;
 }
@@ -244,27 +252,47 @@ export class Planner{
     this.storage=storage;this.request=request.bind(globalThis);this.catalog=catalog;this.onStatus=onStatus;
     this.enabled=false;this.connected=false;this.model='';this.pinned=false;this.recipes=[];this.last=null;this.state='off';this.error=null;
     this.adjustments=[];this.rejections=[];this.designReport=null;
+    this.indexedHistory=storage===undefined&&typeof indexedDB!=='undefined';
+    this.historyLoaded=false;this.historyWrite=Promise.resolve();
+    const restore=entries=>(Array.isArray(entries)?entries:[]).flatMap(entry=>{
+      try{const scene=entry.scene?validate(entry.scene):null;
+        return [{...entry,recipe:validateRecipe(entry.recipe,entry.context,{authored:!!(scene&&entry.composition&&entry.design)}),
+          ...(scene?{scene}:{}),rating:[-1,0,1].includes(entry.rating)?entry.rating:0}];}
+      catch(error){this.setStatus('error','Skipped an invalid saved recipe: '+error.message);return [];}
+    });
     try{
       if(storage===undefined)this.storage=globalThis.localStorage;
       const saved=JSON.parse(this.storage?.getItem(KEY)||'{}');
       if(saved.version===1){
         this.enabled=saved.enabled===true;this.model=typeof saved.model==='string'?saved.model:'';this.pinned=saved.pinned===true;
-        this.recipes=(Array.isArray(saved.recipes)?saved.recipes:[]).flatMap(entry=>{
-          try{return [{...entry,recipe:validateRecipe(entry.recipe,entry.context),...(entry.scene?{scene:validate(entry.scene)}:{}),rating:[-1,0,1].includes(entry.rating)?entry.rating:0}];}
-          catch(error){this.setStatus('error','Skipped an invalid saved recipe: '+error.message);return [];}
-        });
+        this.recipes=restore(saved.recipes);
       }
     }catch(error){this.setStatus('error','Cannot read local AI recipes: '+error.message);}
     if(this.enabled&&this.state!=='error')this.state='disconnected';
+    this.historyReady=this.indexedHistory?loadDesignHistory().then(async entries=>{
+      if(entries!==undefined&&!Array.isArray(entries))throw Error('Saved design history is damaged');
+      if(entries!==undefined)this.recipes=restore(entries);
+      else if(this.recipes.length)await saveDesignHistory(this.recipes);
+      this.historyLoaded=true;this.save();
+    }).catch(error=>{
+      this.setStatus('error','Cannot read local AI designs: '+error.message);throw error;
+    }):Promise.resolve();
+    this.historyReady.catch(()=>{});
   }
   setStatus(state,error=null){this.state=state;this.error=error;this.onStatus(this.status());}
   status(){return {enabled:this.enabled,model:this.model,state:this.state,error:this.error,
     saved:this.recipes.length,last:this.last?copy(this.last):null,adjustments:copy(this.adjustments),rejections:this.rejections.slice(),
     design:this.designReport?copy(this.designReport):null};}
-  save(recipes=this.recipes){
+  save(recipes){
     try{
       if(!this.storage)throw Error('Browser storage is unavailable');
-      this.storage.setItem(KEY,JSON.stringify({version:1,enabled:this.enabled,model:this.model,pinned:this.pinned,recipes}));
+      this.storage.setItem(KEY,JSON.stringify({version:1,enabled:this.enabled,model:this.model,pinned:this.pinned,
+        recipes:this.indexedHistory&&this.historyLoaded?[]:recipes||this.recipes}));
+      if(this.indexedHistory&&recipes){
+        this.historyWrite=this.historyWrite.catch(()=>{}).then(()=>this.historyReady).then(()=>saveDesignHistory(recipes));
+        this.historyWrite.catch(error=>{console.error('Local AI design history could not be saved',error);
+          this.setStatus('error','Cannot save local AI designs: '+error.message);});
+      }
     }catch(error){const message='Cannot save local AI recipes: '+error.message;this.setStatus('error',message);throw Error(message);}
   }
   async api(path,body,signal,timeout=120000){
@@ -285,6 +313,7 @@ export class Planner{
     const result=await response.json();signal?.throwIfAborted();if(result.error)throw Error('Local Ollama: '+result.error);return result;
   }
   async connect({model,signal}={}){
+    await this.historyReady;
     this.connected=false;this.setStatus('connecting');
     try{
       const tags=await this.api('/api/tags',null,signal,10000);
@@ -306,10 +335,10 @@ export class Planner{
   }
   disable(){this.enabled=false;this.connected=false;this.last=null;this.setStatus('off');this.save();}
   cancel(){if(['planning','reviewing','designing','connecting'].includes(this.state))this.setStatus(this.enabled?(this.connected?'ready':'disconnected'):'off');}
-  async chat(messages,format,signal,maxTokens){
+  async chat(messages,format,signal,maxTokens,contextTokens=CONTEXT_TOKENS){
     const result=await this.api('/api/chat',{model:this.model,messages,format,stream:false,keep_alive:'5m',
       ...(this.thinking?{think:false}:{}),
-      options:{temperature:.4,num_ctx:CONTEXT_TOKENS,num_predict:maxTokens}},signal);
+      options:{temperature:.4,num_ctx:contextTokens,num_predict:maxTokens}},signal);
     if(result.done_reason==='length')throw Error('Local AI response exceeded its output budget');
     if(typeof result.message?.content!=='string')throw Error('Local AI returned no structured response');
     try{return JSON.parse(result.message.content);}catch{throw Error('Local AI returned invalid JSON');}
@@ -395,20 +424,25 @@ Do not select a poor image merely because its pixel score is high.`},
     }catch(error){if(error.name!=='AbortError')this.setStatus('error',error.message);throw error;}
   }
   remember(candidate,context){
-    const recipe=validateRecipe(candidate.recipe,context),scene=candidate.design?validate(candidate.project):null,key=entryKey({recipe,scene});
+    const scene=candidate.design?validate(candidate.project):null;
+    const recipe=validateRecipe(candidate.recipe,context,{authored:!!(scene&&candidate.composition)}),key=entryKey({recipe,scene});
     const existing=this.recipes.find(r=>entryKey(r)===key);
     if(existing?.rating===-1)throw Error('The selected recipe was marked Avoid; keeping the current scene');
-    const entry=existing?copy(existing):{recipe,...(scene?{scene,design:copy(candidate.design)}:{}),rating:0,context:copy(context)};
+    const {templateLibrary,templateRevision,...experienceContext}=context;
+    const entry=existing?copy(existing):{recipe,...(scene?{scene,design:copy(candidate.design),
+      ...(candidate.composition?{composition:copy(candidate.composition)}:{})}:{}),rating:0,context:copy(experienceContext)};
     entry.reason=candidate.review;entry.score=candidate.quality.score;
     const recipes=existing?this.recipes.map(r=>r===existing?entry:r):[...this.recipes,entry];
     this.save(recipes);this.recipes=recipes;
-    this.last={recipe:copy(recipe),key,rating:entry.rating,reason:entry.reason};this.onStatus(this.status());
+    this.last={recipe:copy(recipe),key:memoryKey(entry),rating:entry.rating,reason:entry.reason};this.onStatus(this.status());
   }
   feedback(rating){
     if(!this.last||![-1,1].includes(rating))throw Error('Select a local AI composition before rating it');
-    const entry=this.recipes.find(r=>entryKey(r)===(this.last.key||recipeKey(this.last.recipe)));
+    const entry=this.recipes.find(r=>memoryKey(r)===(this.last.key||recipeKey(this.last.recipe)));
     if(!entry)throw Error('The selected recipe is no longer saved');
     const recipes=this.recipes.map(r=>r===entry?{...r,rating}:r);
-    this.save(recipes);this.recipes=recipes;this.last.rating=rating;this.onStatus(this.status());return this.status();
+    this.save(recipes);this.recipes=recipes;
+    const last=this.last,finish=()=>{last.rating=rating;this.onStatus(this.status());return this.status();};
+    return this.indexedHistory?this.historyWrite.then(finish):finish();
   }
 }

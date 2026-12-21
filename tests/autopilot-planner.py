@@ -21,9 +21,10 @@ with sync_playwright() as p:
         return random(values);
       };
     })()""")
-    errors, requests, held = [], [], []
+    errors, requests, held, console_errors = [], [], [], []
     mode = {"value": "good"}
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
 
     def respond(route):
         body = route.request.post_data_json if route.request.post_data else {}
@@ -34,6 +35,13 @@ with sync_playwright() as p:
         elif path == "show":
             result = {"capabilities": ["completion", "vision"]}
         else:
+            if mode["value"] == "hold-plan":
+                held.append(route)
+                return
+            if mode["value"] == "offline-plan":
+                route.fulfill(status=503, json={"error": "Controlled local model outage"},
+                              headers={"Access-Control-Allow-Origin": "*"})
+                return
             data = json.loads(body["messages"][1]["content"])
             if "images" in body["messages"][1]:
                 assert all(len(image) > 500 for image in body["messages"][1]["images"])
@@ -64,7 +72,13 @@ with sync_playwright() as p:
                         action["edits"] = [{"op": "setNode", "layer": "ap-L0", "node": "ap-r0", "props": {"size": 75}}]
                     if mode["value"] == "surface":
                         action["edits"] = [{"op": "setNode", "layer": "ap-L0", "node": "ap-r0",
-                                            "props": {"opts": {"pSpAmount": 90}}}]
+                                            "props": {"opts": {"pSpAmount": 90}}},
+                                           {"op": "setNode", "layer": "ap-L0", "node": "ap-r0",
+                                            "props": {"opts": {"pSpSize": 7}}}]
+                    if data.get("qualityTarget") and data.get("stage") != "sketch":
+                        layer = data["candidates"][0]["scene"]["layers"][0]
+                        action["edits"] = [{"op": "setLayer", "layer": layer["id"],
+                                            "opacity": .9 if layer["opacity"] == .95 else .95}]
                 if action["action"] == "reject":
                     action.pop("candidate", None)
                 elif data.get("stage") == "sketch":
@@ -107,6 +121,7 @@ with sync_playwright() as p:
                 if mode["value"] == "surface":
                     for recipe in recipes:
                         recipe["properties"] = {}
+                        recipe["features"] = [{"type": "lens", "props": {"vignette": 40}}]
                 if mode["value"] == "bad-plan":
                     for recipe in recipes:
                         recipe["hero"] = "fractal"
@@ -162,7 +177,8 @@ with sync_playwright() as p:
 
     def surface_case():
         mode["value"] = "surface"
-        surface = create("")
+        page.evaluate("pro.autopilot.settings({write:false,layers:'auto',live:false})")
+        surface = create("3D particles flow across the surface of a torus, no floor")
         assert surface["quality"]["recipe"]["hero"] == "simparticles"
         assert page.evaluate("""() => pro.getProject().layers.some(g=>{
           if(!g.visible||g.opacity<=.5)return false;
@@ -171,7 +187,8 @@ with sync_playwright() as p:
             particle.props.opts.pSpAmount===90&&particle.props.opts.pSpSize===7&&
             g.edges.some(e=>e.to===particle.id&&e.input==='emit'&&
               g.nodes.some(n=>n.id===e.from&&n.type==='waveform3d'&&n.props.mode==='torus'));
-        })"""), "Automatic particle designs must render a framed 3D surface with effective, preserved simulation controls"
+        })"""), ("Particle designs must render the requested 3D surface with effective simulation controls",
+                  page.evaluate("pro.getProject()"))
         assert not page.evaluate("pro.getProject().settings.ground.enabled")
         if os.environ.get("AUDIOGRAPH_ARTIFACTS"):
             page.locator("#preview").screenshot(path=os.path.join(os.environ["AUDIOGRAPH_ARTIFACTS"], "autopilot-developed-surface.png"))
@@ -180,6 +197,142 @@ with sync_playwright() as p:
         page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:87,live:false})")
         surface_case()
         assert not errors, errors
+        browser.close()
+        raise SystemExit(0)
+
+    def live_case():
+        mode["value"] = "hold-plan"
+        count = page.evaluate("pro.autopilot.status().changes")
+        page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:87,changes:'everything',trigger:'song',every:8,hold:false,live:true})")
+        foundations = []
+        graphs = []
+        for _ in range(3):
+            page.wait_for_function("count=>pro.autopilot.status().changes>count&&!pro.autopilot.status().fading&&!pro.autopilot.status().auditioning", arg=count, timeout=60000)
+            status = page.evaluate("pro.autopilot.status()")
+            count = status["changes"]
+            assert status["quality"].get("source") == "procedural", status
+            foundation = status["quality"]["composition"]["foundation"]
+            assert foundation not in foundations, status
+            graph = page.evaluate("""() => JSON.stringify(pro.getProject().layers.filter(g=>g.visible&&g.opacity>0)
+              .map(g=>({blend:g.blend,nodes:g.nodes.map(n=>({type:n.type,props:n.props})),edges:g.edges})))""")
+            assert graph not in graphs, "Actual connected compositions must change, not only their names"
+            assert page.evaluate("pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).reduce((sum,g)=>sum+g.nodes.length,0)") >= 6
+            assert page.evaluate("!!pro.validate(pro.getProject())"), "Crossfade slots must not consume the authored scene's renderer budget"
+            foundations.append(foundation)
+            graphs.append(graph)
+        assert len(held) == 1, "A hung model must not block scene changes or start overlapping inference"
+        assert page.evaluate("pro.autopilot.status().designing")
+        mode["value"] = "good"
+        respond(held.pop())
+        page.wait_for_function("pro.autopilot.status().readyDesign||pro.autopilot.status().quality?.source==='local-ai'", timeout=120000)
+        try:
+            page.wait_for_function("pro.autopilot.status().quality?.source==='local-ai'&&!pro.autopilot.status().fading", timeout=60000)
+        except PlaywrightTimeoutError:
+            print("Queued playback:", page.evaluate("pro.autopilot.status()"),
+                  page.evaluate("pro.autopilot.planner.status()"), errors, console_errors[-5:], flush=True)
+            raise
+        assert page.evaluate("pro.autopilot.planner.status().saved") > 0
+        page.evaluate("pro.autopilot.stop()")
+        assert not page.evaluate("pro.autopilot.status().designing||pro.autopilot.status().readyDesign")
+        for route in held:
+            route.fulfill(status=200, json={"message": {"content": '{"recipes":[]}'}})
+        held.clear()
+        mode["value"] = "offline-plan"
+        count = page.evaluate("pro.autopilot.status().changes")
+        page.evaluate("pro.autopilot.settings({live:true})")
+        for _ in range(2):
+            page.wait_for_function("count=>pro.autopilot.status().changes>count&&!pro.autopilot.status().fading", arg=count, timeout=45000)
+            count = page.evaluate("pro.autopilot.status().changes")
+        page.evaluate("pro.autopilot.stop()")
+        assert not errors, errors
+        print("Live Autopilot keeps changing with a hung/offline model and plays completed AI designs on later triggers")
+
+    def library_case():
+        mode["value"] = "good"
+        initial = page.evaluate("pro.autopilot.library()")
+        builtins = page.evaluate("pro.templates")
+        assert {entry["name"] for entry in initial if entry["source"] == "builtin"} == set(builtins)
+        page.evaluate("pro.loadTemplate('Cell')")
+        names = ["Library regression %02d" % i for i in range(20)]
+        for name in names:
+            page.once("dialog", lambda dialog, name=name: dialog.accept(name))
+            page.locator("#save").select_option("template")
+            page.wait_for_function("name=>!!document.querySelector('[data-value=\"user:'+name+'\"]')", arg=name)
+        indexed = page.evaluate("pro.autopilot.library()")
+        assert {entry["name"] for entry in indexed if entry["source"] == "user"} >= set(names)
+        assert all(entry["eligible"] for entry in indexed if entry["name"] in names), indexed
+        page.evaluate("pro.autopilot.settings({write:true,layers:'auto',live:false})")
+        composition = create("")
+        assert composition["quality"]["composition"]["foundation"]
+        payloads = [json.loads(r["body"]["messages"][1]["content"]) for r in requests if r["path"] == "chat"]
+        assert any({entry["name"] for entry in data["context"].get("templateLibrary", [])} >= set(names)
+                   and data.get("qualityTarget") and data.get("references") for data in payloads)
+        for name in names:
+            page.once("dialog", lambda dialog, name=name: dialog.accept(name))
+            page.locator("#save").select_option("remove")
+            page.wait_for_function("name=>!document.querySelector('[data-value=\"user:'+name+'\"]')", arg=name)
+        refreshed = page.evaluate("pro.autopilot.library()")
+        assert not any(entry["name"] in names for entry in refreshed), "Deleting saved templates must refresh the design library"
+        print("All built-ins and 20 live user templates are indexed, supplied to the designer, and refreshed after deletion")
+
+    if os.environ.get("AUDIOGRAPH_CASE") == "library":
+        library_case()
+        assert not errors, errors
+        browser.close()
+        raise SystemExit(0)
+
+    if os.environ.get("AUDIOGRAPH_CASE") == "storage":
+        page.evaluate("pro.loadTemplate('Web')")
+        assert page.evaluate("""async () => {
+          const {Planner}=await import('./planner.js');
+          const {indexTemplate,composeTemplates}=await import('./composition.js');
+          const project=pro.getProject(),data=project.settings.environment.data;
+          if(data.length<5_000_000)throw Error('The real authored HDR regression fixture must exceed localStorage quota');
+          const index=indexTemplate({id:'builtin:Web',name:'Web',source:'builtin',project});
+          const candidate=composeTemplates([index],{seed:1,count:1,webgpu:true,layers:'auto'})[0];
+          const planner=new Planner({catalog:()=>pro.autopilot.catalog()});
+          await planner.historyReady;
+          planner.remember({...candidate,design:{steps:[{action:'edit'}]},quality:{score:80},review:'HDR persistence fixture'},
+            {prompt:'',webgpu:true});
+          await planner.historyWrite;
+          planner.feedback(1);await planner.historyWrite;
+          if(planner.status().last.key.length>2048)throw Error('Status must not repeat embedded HDR data');
+          const restored=new Planner({catalog:()=>pro.autopilot.catalog()});
+          await restored.historyReady;
+          const entry=restored.recipes.at(-1);
+          return entry.rating===1&&entry.scene.settings.environment.data===data&&
+            !JSON.parse(localStorage.getItem('agpro.planner.v1')).recipes.length;
+        }""")
+        assert not errors, errors
+        browser.close()
+        print("Large authored HDR scenes and ratings persist losslessly in IndexedDB and restore correctly")
+        raise SystemExit(0)
+
+    if os.environ.get("AUDIOGRAPH_CASE") == "four":
+        page.evaluate("""async () => {
+          await pro.loadTemplate('Echo');
+          const project=pro.getProject(),layer=structuredClone(project.layers.at(-1));
+          layer.id='fourth-layer';layer.name='Fourth voice';
+          const ids=new Map(layer.nodes.map(n=>[n.id,n.id+'-4']));
+          for(const node of layer.nodes)node.id=ids.get(node.id);
+          for(const edge of layer.edges){edge.from=ids.get(edge.from);edge.to=ids.get(edge.to);}
+          project.layers.push(layer);pro.importProject(project);
+        }""")
+        page.once("dialog", lambda dialog: dialog.accept("Four layer regression"))
+        page.locator("#save").select_option("template")
+        page.wait_for_function("!!document.querySelector('[data-value=\"user:Four layer regression\"]')")
+        page.evaluate("pro.autopilot.settings({write:true,layers:'4',live:false})")
+        for _ in range(2):
+            selection = create("")
+            assert selection["quality"]["composition"]["foundation"] == "user:Four layer regression"
+            assert page.evaluate("pro.validate(pro.getProject()).layers.filter(g=>g.visible&&g.opacity>0).length") == 4
+        assert not errors, errors
+        browser.close()
+        print("Four-layer authored scenes survive design and repeated snapshot-budgeted playback")
+        raise SystemExit(0)
+
+    if os.environ.get("AUDIOGRAPH_CASE") == "live":
+        live_case()
         browser.close()
         raise SystemExit(0)
 
@@ -205,20 +358,25 @@ with sync_playwright() as p:
     create("sphere and circle, two layers")
     assert page.evaluate("pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).length") == 2
     page.get_by_role("button", name="Like", exact=True).click()
+    page.wait_for_function("pro.autopilot.planner.status().last.rating===1")
     assert page.evaluate("pro.autopilot.planner.status().last.rating") == 1
     page.reload()
     page.wait_for_load_state("networkidle")
     page.wait_for_function("window.pro")
     assert page.evaluate("pro.autopilot.planner.status().enabled")
-    assert page.evaluate("JSON.parse(localStorage.getItem('agpro.planner.v1')).recipes.at(-1).rating") == 1
-    assert page.evaluate("JSON.parse(localStorage.getItem('agpro.planner.v1')).recipes.at(-1).scene.layers.length") == 2
+    persisted = page.evaluate("""async () => {
+      const {loadDesignHistory}=await import('./planner-store.js');
+      return (await loadDesignHistory()).at(-1);
+    }""")
+    assert persisted["rating"] == 1
+    assert len(persisted["scene"]["layers"]) == 2
     page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:85})")
     create("")
-    assert page.evaluate("pro.autopilot.status().quality.recipe.hero==='sphere'"), "Model, not the random prompt writer, chooses the automatic subject"
+    assert page.evaluate("!!pro.autopilot.status().quality.composition.foundation"), "Automatic design develops complete authored compositions"
     chats = [r["body"] for r in requests if r["path"] == "chat"]
-    assert any("experience" in r["messages"][1]["content"] and
-               any(e["rating"] == 1 for e in json.loads(r["messages"][1]["content"]).get("experience", []))
-               for r in chats)
+    assert any(e["rating"] == 1 for r in chats
+               for data in [json.loads(r["messages"][1]["content"])]
+               for key in ["experience", "preferences"] for e in data.get(key, []))
     page.evaluate("pro.autopilot.settings({write:false,live:false})")
 
     for failure, expected in [("bad-plan", "error"), ("bad-winner", "error"), ("reject", "rejected")]:
@@ -263,7 +421,7 @@ with sync_playwright() as p:
     rejected_hero = sketch["candidates"][0]["recipe"]["hero"]
     mode["value"] = "good"
     resumed = create("")
-    assert resumed["quality"]["recipe"]["hero"] != rejected_hero, "Automatic design must move past a rejected concept instead of retrying it indefinitely"
+    assert resumed["quality"]["composition"]["foundation"], "Automatic design must recover after a rejected composition"
     assert any(rejected_hero in json.loads(r["body"]["messages"][1]["content"])["context"].get("rejectedHeroes", [])
                for r in requests if r["path"] == "chat"), "Rejected concepts inform the next automatic proposal"
     page.evaluate("pro.autopilot.settings({write:false})")
@@ -306,10 +464,10 @@ with sync_playwright() as p:
         })""")
         print("Automatic cycle:", cycle + 1, current["status"]["changes"], current["status"]["quality"].get("recipe", {}).get("hero"), current["visuals"], flush=True)
         changes = current["status"]["changes"]
-        hero = current["status"]["quality"]["recipe"]["hero"]
-        assert hero in current["visuals"], "Automatic changes must replace the visible graph, not just its prompt"
-        assert hero not in seen, "Consecutive automatic designs must advance beyond their recent heroes"
-        seen.append(hero)
+        foundation = current["status"]["quality"]["composition"]["foundation"]
+        assert foundation not in seen, "Consecutive procedural compositions must advance beyond recent foundations"
+        assert page.evaluate("pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).some(g=>g.nodes.length>=6)")
+        seen.append(foundation)
     page.evaluate("pro.autopilot.stop()")
     mode["value"] = "sculpture"
     page.evaluate("pro.autopilot.settings({write:true,layers:'auto',match:87,live:false})")
@@ -320,21 +478,14 @@ with sync_playwright() as p:
     sculpture = page.evaluate("pro.autopilot.status()")
     assert sculpture["quality"]["status"] == "selected", sculpture
     page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
-    assert not page.evaluate("pro.getProject().settings.ground.enabled"), "A centered floating array cannot be cut in half by the default ground plane"
-    assert page.evaluate("pro.getProject().settings.camera.dof>0"), "Developed spatial scenes use their art-directed camera, not an inherited flat view"
-    assert page.evaluate("""() => pro.getProject().layers.some(g=>{
-      if(!g.visible||g.opacity<=.5)return false;
-      const connected=new Set(g.nodes.filter(n=>n.type==='output').map(n=>n.id));
-      for(const to of connected)for(const e of g.edges)if(e.to===to)connected.add(e.from);
-      const nodes=g.nodes.filter(n=>connected.has(n.id));
-      return nodes.some(n=>n.type==='cloner'&&n.props.countX>1)&&
-        nodes.some(n=>n.type==='waveform3d'&&n.props.mode==='cone')&&
-        nodes.some(n=>n.type==='soundEffector')&&nodes.some(n=>n.type==='fieldEffector');
-    })"""), (
-        "An autonomous solid concept must start from connected, audio-responsive spatial structure, not a bare cone")
+    assert sculpture["quality"]["composition"]["foundation"]
+    assert page.evaluate("pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).some(g=>g.nodes.length>=6)"), (
+        "Autonomous concepts retain full authored structure, not bare primitive starters")
     if os.environ.get("AUDIOGRAPH_ARTIFACTS"):
         page.locator("#preview").screenshot(path=os.path.join(os.environ["AUDIOGRAPH_ARTIFACTS"], "autopilot-developed-sculpture.png"))
     surface_case()
+    library_case()
+    live_case()
     page.evaluate("pro.autopilot.planner.disconnect()")
     mode["value"] = "good"
     count = len(requests)

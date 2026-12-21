@@ -194,6 +194,19 @@ designedPlanner.remember(changedScene,context);designedPlanner.feedback(1);
 assert.equal(designedPlanner.recipes[0].rating,-1);
 assert.equal(designedPlanner.recipes[1].rating,1,'Feedback identifies the full scene, not just its seed recipe');
 assert(designedPlanner.experience(context,{}, {ratedOnly:true,design:true,budget:16000}).some(e=>e.scene));
+const authoredCandidate=clone(changedScene);
+authoredCandidate.recipe={name:'Authored line composition',hero:'linear',palette:['#102030','#aabbcc'],properties:{},features:[]};
+const authoredLayer=authoredCandidate.project.layers[0],authoredHero=authoredLayer.nodes.find(n=>n.type==='waveform3d');
+authoredLayer.nodes[authoredLayer.nodes.indexOf(authoredHero)]={...node('waveform2d',0,0,{mode:'linear'}),id:authoredHero.id};
+authoredCandidate.composition={foundation:'user:Authored lines',operations:[]};
+designedPlanner.remember(authoredCandidate,{prompt:'',recent:['linear']});
+const restoredAuthored=new Planner({catalog:()=>featureCatalog(),
+  storage:{getItem:k=>designedStorage.get(k),setItem:(k,v)=>designedStorage.set(k,v)},fetch:request});
+assert.equal(restoredAuthored.status().saved,3,'Complete authored 2D designs persist and reload without primitive-only planning restrictions');
+assert.equal(restoredAuthored.recipes.at(-1).composition.foundation,'user:Authored lines');
+const primitivePlan=clone(authoredCandidate);delete primitivePlan.composition;
+assert.throws(()=>designedPlanner.remember(primitivePlan,{prompt:''}),/spatial composition/,
+  'Ordinary blank-prompt plans must not bypass the developed-scene gate');
 const cloud=new Planner({catalog:()=>featureCatalog(),storage:null,fetch:async(url)=>Response.json(url.endsWith('/tags')?
   {models:[{name:'disguised-local'}]}:{capabilities:['vision'],remote_host:'https://remote.invalid',remote_model:'cloud'})});
 await assert.rejects(cloud.connect(),/Install a local vision model/);

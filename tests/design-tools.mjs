@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {describeDesign,designCatalog,designEditSchema,applyDesignEdits} from '../pro/design-tools.js';
-import {project,node,validate,SCENE_CAMERA_PROPS,LIMITS} from '../pro/graph.js';
+import {project,node,validate,SCENE_CAMERA_PROPS,LIMITS,VERSION} from '../pro/graph.js';
 import {parse} from '../pro/autopilot.js';
+import {SCENES} from '../pro/scenes.js';
 
 const clone=value=>structuredClone(value);
 const named=(id,type,props={})=>({...node(type,0,0,props),id});
@@ -438,5 +439,65 @@ assert.doesNotThrow(()=>applyDesignEdits(gold,[change('colors',{
 const wrongBaseline=applyDesignEdits(gold,[change('colors',{stops:[{c:'#00ff00'},{c:'#11ff11'}]})]);
 assert.doesNotThrow(()=>applyDesignEdits(wrongBaseline,[{op:'setCamera',props:{zoom:12}}],{prompt:'gold torus'}),
   'Unchanged pre-existing palette mismatches do not block unrelated edits');
+const authored=name=>{
+  const [,layers,settings]=SCENES.find(scene=>scene[0]===name);
+  return validate({format:'audiograph-pro',version:VERSION,layers:clone(layers),...(settings&&{settings:clone(settings)})});
+};
+const globe=authored('Globe'),cloned=authored('Cloned');
+for(const original of [globe,cloned]){
+  const expected=clone(original),zoom=original.settings.camera.zoom>290?original.settings.camera.zoom-1:original.settings.camera.zoom+1;
+  const transaction=[{op:'setCamera',props:{zoom}}];
+  expected.settings.camera.zoom=zoom;
+  const layer=original.layers.find(l=>l.nodes.some(n=>n.type==='material'));
+  if(layer){
+    const material=layer.nodes.find(n=>n.type==='material'),roughness=material.props.roughness===25?30:25;
+    transaction.push(change(material.id,{roughness},layer.id));
+    expected.layers.find(l=>l.id===layer.id).nodes.find(n=>n.id===material.id).props.roughness=roughness;
+  }
+  const before=clone(original),result=applyDesignEdits(original,transaction);
+  assert.deepEqual(result,expected,'Authored camera/material edits preserve all tuned look, opts and graph state');
+  assert.deepEqual(original,before,'Authored scenes remain unmodified');
+}
+const globeLayer=globe.layers[0],finish=globeLayer.nodes.find(n=>n.type==='trails');
+const globeObject=globeLayer.nodes.find(n=>n.type==='waveform3d'),globeObjectEdge=globeLayer.edges.find(e=>e.from===globeObject.id&&e.out==='shape');
+const materialGlobe=applyDesignEdits(globe,[
+  add('globe-material','material',{metallic:60},globeLayer.id),
+  disconnect(globeObjectEdge.from,globeObjectEdge.out,globeObjectEdge.to,globeObjectEdge.input,globeLayer.id),
+  connect(globeObject.id,'shape','globe-material','shape',globeLayer.id),
+  connect('globe-material','shape',globeObjectEdge.to,globeObjectEdge.input,globeLayer.id),
+  change('globe-material',{roughness:25},globeLayer.id)
+]);
+assert.equal(materialGlobe.layers[0].nodes.find(n=>n.id==='globe-material').props.roughness,25);
+for(const originalNode of globeLayer.nodes)
+  assert.deepEqual(materialGlobe.layers[0].nodes.find(n=>n.id===originalNode.id).props,originalNode.props,
+    'Wiring a new Globe material preserves all existing authored renderer and finish properties');
+reject([add('extra-finish','bloom',{},globeLayer.id)],/Rendering cost budget/,globe);
+const simplerGlobe=applyDesignEdits(globe,[{op:'removeNode',layer:globeLayer.id,node:finish.id}]);
+assert(!simplerGlobe.layers[0].nodes.some(n=>n.id===finish.id),'An authored FX overage may decrease while remaining above the normal cap');
+reject([add('restore-cost','bloom',{},globeLayer.id)],/Rendering cost budget/,simplerGlobe);
+const newOverBudgetLayer=[
+  {op:'addLayer',id:'expensive-layer',name:'Expensive'},
+  ...Array.from({length:4},(_,i)=>add('expensive-fx-'+i,'bloom',{},'expensive-layer'))
+];
+reject(newOverBudgetLayer,/Rendering cost budget/,globe);
+reject(Array.from({length:LIMITS.emitters},(_,i)=>add('extra-renderer-'+i,'waveform2d',{},globeLayer.id)),
+  /renderer nodes per project/,globe);
+reject([
+  {op:'removeLayer',layer:globeLayer.id},{op:'addLayer',id:globeLayer.id,name:'Replacement'},
+  ...Array.from({length:4},(_,i)=>add('replacement-fx-'+i,'bloom',{},globeLayer.id))
+],/Rendering cost budget/,globe);
+const cloneLayer=cloned.layers.find(l=>l.nodes.some(n=>n.type==='cloner')),cloneNode=cloneLayer.nodes.find(n=>n.type==='cloner');
+reject([change(cloneNode.id,{countX:cloneNode.props.countX+1},cloneLayer.id)],/Cloner instance budget/,cloned);
+const fewerClones=applyDesignEdits(cloned,[change(cloneNode.id,{countX:cloneNode.props.countX-1},cloneLayer.id)]);
+assert.equal(fewerClones.layers.find(l=>l.id===cloneLayer.id).nodes.find(n=>n.id===cloneNode.id).props.countX,cloneNode.props.countX-1);
+reject([change(cloneNode.id,{countX:cloneNode.props.countX},cloneLayer.id)],/Cloner instance budget/,fewerClones);
+const cloneProps=Object.fromEntries(['layout','countX','countY','countZ'].map(key=>[key,cloneNode.props[key]]));
+reject([add('new-expensive-cloner','cloner',cloneProps,cloneLayer.id)],/Cloner instance budget/,cloned);
+const incident=cloneLayer.edges.filter(e=>e.from===cloneNode.id||e.to===cloneNode.id);
+reject([
+  ...incident.map(e=>disconnect(e.from,e.out,e.to,e.input,cloneLayer.id)),
+  {op:'removeNode',layer:cloneLayer.id,node:cloneNode.id},
+  add(cloneNode.id,'cloner',cloneProps,cloneLayer.id)
+],/Cloner instance budget/,cloned);
 assert.deepEqual(base,snapshot);
 console.log('Design tools: structural graph edits, camera/layers, typed catalog/schema, constraints, budgets, media privacy and nonmutation passed');

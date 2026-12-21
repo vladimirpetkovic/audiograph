@@ -13,10 +13,11 @@ function connectedVisuals(layer){
 }
 export function designIssues(project,{prompt=''}={}){
   const issues=[];
-  for(const layer of project.layers.filter(g=>g.visible&&g.opacity>0)){
+  const layers=project.layers.filter(g=>g.visible&&g.opacity>0),voices=layers.flatMap(connectedVisuals).length;
+  for(const layer of layers){
     const visuals=connectedVisuals(layer);
     if(!visuals.length)issues.push('Layer '+layer.id+' needs a visual renderer connected to an Output. Add and connect a complete layer in one edit transaction.');
-    else if(!prompt.trim()&&visuals.length===1&&visuals[0].type==='waveform3d'&&visuals[0].props.render==='normal'&&
+    else if(!prompt.trim()&&voices===1&&visuals.length===1&&visuals[0].type==='waveform3d'&&visuals[0].props.render==='normal'&&
       ['sphere','cube','cone','cylinder','pyramid','ico','tetrahedron'].includes(visuals[0].props.mode))
       issues.push('Layer '+layer.id+' is only a bare solid primitive, not a developed composition. Build connected geometry, an arranged Cloner, or a structured waveform treatment; a light, palette or camera tweak is not enough.');
   }
@@ -148,11 +149,29 @@ export class DesignKnowledge{
   }
 }
 
-export async function designScene(planner,audition,context,{render,loadReference,knowledge,signal,valid}){
+export async function designScene(planner,audition,context,{render,loadReference,knowledge,benchmark,signal,valid}){
+  signal?.throwIfAborted();if(!valid())throw new DOMException('Designer cancelled','AbortError');
   let candidates=audition.rendered||audition.accepted;
   if(!candidates.length)return null;
   const types=new Set(),references=[],history=[],diagnostics={steps:[],receipts:[]};
-  if(loadReference&&knowledge){
+  let qualityReference=null;
+  const setBenchmark=async foundation=>{
+    if(!foundation)return;
+    const key='quality:'+foundation.name+':'+JSON.stringify(foundation.project);
+    let reference=knowledge?.references.get(key);
+    if(!reference){
+      const rendered=await render(foundation.project,{reference:true,authored:true});
+      if(!valid())throw new DOMException('Designer cancelled','AbortError');
+      if(!rendered?.preview)throw Error('Could not render the authored template quality reference: '+foundation.name);
+      reference={name:foundation.name,description:'Authored quality floor. Match or exceed this composition, layering, detail and motion; do not simplify it into a primitive or merely change its palette.',
+        preview:rendered.preview,scene:describeDesign(rendered.project)};
+      knowledge?.references.set(key,reference);
+      if(knowledge?.references.size>64)knowledge.references.delete(knowledge.references.keys().next().value);
+    }
+    qualityReference=reference;
+  };
+  if(benchmark)await setBenchmark(benchmark);
+  else if(loadReference&&knowledge){
     const reference=await knowledge.reference(candidates[0].recipe.hero,loadReference,render,valid);
     if(reference)references.push(reference);
   }
@@ -163,11 +182,14 @@ export async function designScene(planner,audition,context,{render,loadReference
     planner.setStatus('designing');
     const canEdit=edits<2,canInspect=inspections<2,canFinish=diagnostics.receipts.length>0;
     const canAccept=canFinish&&candidates.some(c=>c.quality.accepted&&!planner.avoids?.(c)&&!designIssues(c.project,context).length);
-    const visibleReferences=references.slice(-1);
+    const visibleReferences=qualityReference?[qualityReference,...references.slice(-1)]:references.slice(-1);
     const sketch=!working;
     const payload={task:sketch?'Select the most promising sketch to develop, even if unfinished. This is not final acceptance. The next step gives you full scene controls.':
       'Design an excellent Audiograph scene using executable graph edits.',stage:sketch?'sketch':'design',
-      context,budget:{layers:context.maxLayers||4,imageEffectCostPerLayer:context.energy>70?6:5},
+      context,...(qualityReference?{qualityTarget:'The authored template is the minimum fidelity. Develop a coherent new composition using its full feature vocabulary, preserving detail and purposeful supporting structure. Compare the edited render against that reference before accepting.'}:{}),
+      budget:{layers:context.maxLayers||4,imageEffectCostPerLayer:context.energy>70?6:5,
+        ...(benchmark?{existingLayerCosts:Object.fromEntries(candidates.flatMap(c=>c.project.layers.map(g=>[g.id,
+          g.nodes.reduce((sum,n)=>sum+(FX_COST[n.type]||0),0)]))),rule:'Existing authored overages may stay unchanged or decrease; do not increase them.'}:{})},
       remaining:{renders:2-edits,inspections:2-inspections},
       actions:sketch?['select']:[...(canEdit?['edit']:[]),...(canInspect?['inspect']:[]),
         ...(canAccept?['accept']:[]),...(canFinish||!canEdit?['reject']:[])],
@@ -187,7 +209,7 @@ export async function designScene(planner,audition,context,{render,loadReference
     let result;
     try{result=await planner.chat([{role:'system',content:SYSTEM},
       {role:'user',content:JSON.stringify(payload),images}],
-      actionSchema(candidates,[...types],canEdit,canInspect,sketch,canFinish,canAccept),signal,sketch?256:1536);
+      actionSchema(candidates,[...types],canEdit,canInspect,sketch,canFinish,canAccept),signal,sketch?256:1536,benchmark?49152:undefined);
     }catch(error){
       if(repairs++||!['Local AI returned invalid JSON','Local AI response exceeded its output budget'].includes(error.message))throw error;
       console.warn('Local designer is repairing a malformed action',error);
@@ -201,7 +223,9 @@ export async function designScene(planner,audition,context,{render,loadReference
     if(result.action==='select'){
       const selected=candidates[result.candidate];
       if(!sketch||!Number.isInteger(result.candidate)||!selected)throw Error('Local designer selected an invalid sketch');
-      candidates=[selected];working=true;history.push({action:'select',reason:result.reason});continue;
+      candidates=[selected];working=true;
+      if(selected.foundation)await setBenchmark(selected.foundation);
+      history.push({action:'select',reason:result.reason});continue;
     }
     if(result.action==='accept'){
       if(!canFinish)throw Error('Local designer must render an edited scene before acceptance');
@@ -229,7 +253,7 @@ export async function designScene(planner,audition,context,{render,loadReference
     const source=candidates[result.candidate];let project;
     try{
       project=applyDesignEdits(source.project,result.edits,context);
-      if(context.maxLayers&&project.layers.length>context.maxLayers)throw Error('Autopilot allows at most '+context.maxLayers+' designed layers; one slot is reserved for crossfading');
+      if(context.maxLayers&&project.layers.length>context.maxLayers)throw Error('Autopilot allows at most '+context.maxLayers+' designed layers');
       if(context.layers&&context.layers!=='auto'&&project.layers.filter(g=>g.visible&&g.opacity>0).length!==+context.layers)
         throw Error('The design must preserve the explicitly selected layer count');
       if(JSON.stringify(describeDesign(project))===JSON.stringify(describeDesign(source.project)))
@@ -238,7 +262,9 @@ export async function designScene(planner,audition,context,{render,loadReference
       if(incomplete)throw Error('Layer '+incomplete.id+' needs a visual renderer connected to an Output. Add and connect a complete layer in one edit transaction.');
       for(const layer of project.layers){
         const cost=layer.nodes.reduce((sum,node)=>sum+(FX_COST[node.type]||0),0);
-        if(cost>(context.energy>70?6:5))throw Error('Layer '+layer.id+' exceeds the real-time image-effect budget');
+        const baseline=source.composition||benchmark?
+          source.project.layers.find(g=>g.id===layer.id)?.nodes.reduce((sum,n)=>sum+(FX_COST[n.type]||0),0)||0:0;
+        if(cost>Math.max(context.energy>70?6:5,baseline))throw Error('Layer '+layer.id+' exceeds the real-time image-effect budget');
       }
     }catch(error){
       feedback='Edits were not applied: '+error.message;

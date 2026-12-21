@@ -99,8 +99,37 @@ responses.push({action:'edit',candidate:0,reason:'Balance the key light',
 assert.equal(await designScene(planner,{rendered:[expensive],accepted:[expensive]},context,options),null);
 assert(JSON.parse(calls.at(-1)[1].content).feedback.includes('image-effect budget'));
 assert.equal(renders.length,before,'An over-budget layer still cannot reach the renderer');
+const foundation={name:'Authored composition',project:over};
+const authored={...expensive,foundation,composition:{foundation:'user:Authored composition',operations:[]}};
+responses.push({action:'select',candidate:1,reason:'Develop the richer authored scene'},
+  {action:'inspect',types:['material'],reason:'Study its surface controls'},
+  {action:'edit',candidate:0,reason:'Refine the key without stripping the authored finish',
+    edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'accept',candidate:0,reason:'The full composition and finish are preserved'});
+const authoredStart=calls.length;
+const authoredResult=await designScene(planner,{rendered:[original,authored],accepted:[original,authored]},context,
+  {...options,knowledge,benchmark:{name:'First reference',project:scene}});
+assert(authoredResult,'Trusted authored complexity must survive focused refinement');
+assert.equal(authoredResult.project.layers[0].nodes.length,over.layers[0].nodes.length);
+const authoredCalls=calls.slice(authoredStart).map(messages=>JSON.parse(messages[1].content));
+assert.equal(authoredCalls[0].references[0].name,'First reference');
+assert(authoredCalls.slice(1).every(payload=>payload.references[0].name===foundation.name),
+  'Selecting another foundation must update the fixed quality benchmark');
+assert.equal(authoredCalls.at(-1).references.length,2,'Inspecting a feature must not replace the authored quality reference');
+assert(renders.some(({options})=>options.authored),'Authored references preserve their saved camera rather than fitting a new view');
+responses.push({action:'edit',candidate:0,reason:'Stack another full-screen effect',
+  edits:[{op:'addNode',layer:'L',id:'extra-bloom',type:'bloom'}]},
+  {action:'reject',reason:'The existing finish is already at its trusted budget'});
+assert.equal(await designScene(planner,{rendered:[authored],accepted:[authored]},context,
+  {...options,knowledge,benchmark:foundation}),null);
+assert(JSON.parse(calls.at(-1)[1].content).feedback.includes('budget'),'Grandfathering must not permit increasing an authored overage');
 assert(designIssues(scene,{prompt:''}).some(issue=>issue.includes('bare solid primitive')));
 assert.deepEqual(designIssues(scene,{prompt:'a minimal solid sphere'}),[],'Explicitly requested minimal sculpture remains allowed');
+const supported=structuredClone(scene);
+supported.layers.push({id:'detail',name:'Detail',visible:true,opacity:.6,blend:'screen',
+  nodes:[make('detail-voice','waveform2d'),make('detail-out','output')],
+  edges:[{from:'detail-voice',out:'shape',to:'detail-out',input:'image'}]});
+assert.deepEqual(designIssues(supported),[],'A solid backdrop must not invalidate a developed multi-voice composition');
 const disconnected=structuredClone(scene);
 disconnected.layers[0].nodes.push(make('unused','waveform2d'));
 assert(designIssues(disconnected).some(issue=>issue.includes('bare solid primitive')),'An unconnected renderer cannot make a primitive developed');

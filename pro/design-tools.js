@@ -58,6 +58,7 @@ const RULES=[
   'Imported media stays local and is read-only. No imports, code, shader, arbitrary options, Sine/Fractal/Cellular visuals.',
   'Use setCamera for the scene camera. The sine LFO and fixed Math arithmetic are controls, not custom code.',
   'Cloner counts multiply X*Y*Z (linear uses X). Mesh detail multiplies triangle cost; actual meshes can lower the runtime instance cap.',
+  'Existing authored FX and clone overages may stay unchanged or decrease; increases and new layers/nodes use the normal budgets.',
   'GPU fluidResolution is volumetric: memory/work grows cubically. Prefer small clone arrays and low detail, then preview.',
   'Explicit prompt subjects, colors and exclusions are checked; unchanged existing palette state does not block unrelated edits.'
 ];
@@ -406,16 +407,26 @@ function checkIntent(p,prompt,baseline){
     }
   }
 }
-function budgets(p){
+const layerFxCost=layer=>layer.nodes.filter(n=>!n.bypass).reduce((sum,n)=>sum+(FX_COST[n.type]||0),0);
+const cloneCount=n=>n.props.layout==='linear'?n.props.countX:n.props.countX*n.props.countY*n.props.countZ;
+function cloneLimit(p,n){
+  const quality=p.settings.performance?.simulation,local=n.props.look?._sim?.q;
+  const cap=CLONE_CAP[quality&&quality!=='node'?quality:local]||CLONE_CAP.med;
+  return n.props.layout==='network'?Math.min(cap,NETWORK_CAP):cap;
+}
+function budgets(p,baseline,added){
+  // A removed/recreated ID is a new object, not an inherited authored overage.
+  const previousLayers=new Map(baseline.layers.map(layer=>[layer.id,layer]));
   for(const layer of p.layers){
-    const cost=layer.nodes.filter(n=>!n.bypass).reduce((sum,n)=>sum+(FX_COST[n.type]||0),0);
-    if(cost>FX_BUDGET)throw Error(`Rendering cost budget exceeded in ${layer.id}: ${cost} > ${FX_BUDGET}`);
+    const previous=added.layers.has(layer.id)?null:previousLayers.get(layer.id);
+    const cost=layerFxCost(layer),fxLimit=Math.max(FX_BUDGET,previous?layerFxCost(previous):0);
+    if(cost>fxLimit)throw Error(`Rendering cost budget exceeded in ${layer.id}: ${cost} > ${fxLimit}`);
     for(const n of layer.nodes.filter(n=>n.type==='cloner')){
-      const {countX,countY,countZ,layout}=n.props;
+      const {countX,countY,countZ}=n.props;
       if(![countX,countY,countZ].every(Number.isInteger))throw Error('Cloner counts must be integers');
-      const quality=p.settings.performance?.simulation,local=n.props.look?._sim?.q;
-      const cap=CLONE_CAP[quality&&quality!=='node'?quality:local]||CLONE_CAP.med;
-      const count=layout==='linear'?countX:countX*countY*countZ,limit=layout==='network'?Math.min(cap,NETWORK_CAP):cap;
+      const before=!added.nodes.has(n.id)&&previous?.nodes.find(old=>old.id===n.id&&old.type==='cloner');
+      const inherited=before&&cloneCount(before)>cloneLimit(baseline,before)?cloneCount(before):0;
+      const count=cloneCount(n),limit=inherited||cloneLimit(p,n);
       if(count>limit)throw Error(`Cloner instance budget exceeded: ${count} > ${limit}`);
     }
   }
@@ -429,7 +440,7 @@ export function applyDesignEdits(project,edits,context={prompt:''}){
   if(!Array.isArray(edits)||!edits.length||edits.length>256)throw Error('Design edits must contain 1–256 operations');
   if(!object(context)||context.prompt!==undefined&&typeof context.prompt!=='string')
     throw Error('Design prompt must be a string');
-  const baseline=validate(copy(project)),p=copy(baseline);
+  const baseline=validate(copy(project)),p=copy(baseline),added={layers:new Set(),nodes:new Set()};
   const unique=id=>{
     if(p.layers.some(l=>l.id===id||l.nodes.some(n=>n.id===id)))throw Error('Duplicate ID: '+id);
   };
@@ -449,6 +460,7 @@ export function applyDesignEdits(project,edits,context={prompt:''}){
         const props=own(e,'props')?e.props:{};
         check(props,shape(controls(e.type,props?.mode)),'props');
         layer.nodes.push({...node(e.type,40+layer.nodes.length*30,70,props),id:e.id});
+        added.nodes.add(e.id);
       }else if(e.op==='removeNode')removeNode(layer,e.node);
       else if(e.op==='connect'||e.op==='disconnect'){
         const from=getNode(layer,e.from),to=getNode(layer,e.to);
@@ -470,6 +482,7 @@ export function applyDesignEdits(project,edits,context={prompt:''}){
         unique(e.id);check(e.name,{type:'string',minLength:1,maxLength:80},'name');
         if(!e.name.trim())throw Error('Layer name cannot be blank');
         p.layers.push({id:e.id,name:e.name,opacity:1,visible:true,blend:'source-over',nodes:[],edges:[]});
+        added.layers.add(e.id);
       }else if(e.op==='removeLayer')p.layers=p.layers.filter(l=>l!==layer);
       else if(e.op==='setCamera'){
         check(e.props,shape(CAMERA),'camera');Object.assign(p.settings.camera,copy(e.props));
@@ -479,6 +492,6 @@ export function applyDesignEdits(project,edits,context={prompt:''}){
     }catch(error){throw Error(`Edit ${i} (${e?.op||'unknown'}): ${error.message}`);}
   }
   const result=validate(p);
-  budgets(result);checkIntent(result,context.prompt??'',baseline);
+  budgets(result,baseline,added);checkIntent(result,context.prompt??'',baseline);
   return result;
 }
