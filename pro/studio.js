@@ -5227,8 +5227,8 @@ async function apSelect(w,kind,dur,rebuild){
     const recipes=await apPlanner.propose(context,controller.signal);
     if(!valid())return;
     if(recipes.length&&ap.write)it=autopilot.parse('');
-    for(let i=0;i<(recipes.length||3);i++){
-      const recipe=recipes[i];
+    for(let i=0;i<3;i++){
+      const recipe=recipes.length?recipes[i%recipes.length]:null;
       const seed=(base+i*2654435761)>>>0,g=gen.fork(seed);
       g.excludedLayouts=[...it.no].flatMap(word=>/particle|spark/.test(word)?['simparticles']:
         /fluid|liquid/.test(word)?['simfluid','simfluid3d']:/smoke|fog/.test(word)?['simsmoke']:
@@ -5280,6 +5280,7 @@ async function apSelect(w,kind,dur,rebuild){
     const best=recipes.length?await apPlanner.review(audition.accepted,context,controller.signal):audition.best;
     if(!valid())return;
     apQuality={status:best?'selected':'rejected',source:recipes.length?'local-ai':'rules',seed:best?.seed,score:best?.quality.score,receipts:audition.receipts,
+      ...(recipes.length?{adjustments:clone(apPlanner.adjustments),planRejections:apPlanner.rejections.slice()}:{}),
       ...(best?.review?{review:best.review,recipe:clone(best.recipe)}:{})};
     if(!best){ap.last='No candidate passed the visual checks; keeping the current scene';apStatus(true);return;}
     if(recipes.length)apPlanner.remember(best,context);

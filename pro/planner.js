@@ -2,7 +2,7 @@ import {TYPES,MODES,FORCE_KNOBS} from './graph.js';
 import {BLOCKED_MODES,IMAGE_VISUALS,isImageVisual,rng,visualFamily,parse,assertGeneratable,FX_COST} from './autopilot.js';
 import {VOCAB} from './curator.js';
 
-const KEY='agpro.planner.v1',URL='http://127.0.0.1:11434',CONTEXT_TOKENS=32768;
+const KEY='agpro.planner.v1',URL='http://127.0.0.1:11434',CONTEXT_TOKENS=16384;
 const copy=x=>structuredClone(x),object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const SIMS=['simparticles','simfluid','simsmoke'];
 const EXCLUDED=new Set(['shader','jitter','disorder','strobe','glitch']);
@@ -15,20 +15,22 @@ const HERO_PROPS={
   density:{kind:'number',min:120,max:380},outline:{kind:'bool'},outlineStyle:TYPES.waveform2d.props.outlineStyle,
   outlineWeight:{kind:'number',min:.5,max:2.5},outlineOpacity:{kind:'number',min:10,max:75}
 };
-const schemaFor=p=>p.kind==='number'?{type:'number',minimum:p.min,maximum:p.max}:
+const schemaFor=p=>p.kind==='number'?p.min===p.max?{const:p.min}:{type:'number',minimum:p.min,maximum:p.max}:
   p.kind==='bool'?{type:'boolean'}:{type:'string',enum:p.choices};
 const shape=properties=>({type:'object',properties,additionalProperties:false});
 const required=(properties,keys=Object.keys(properties))=>({...shape(properties),required:keys});
 const stable=x=>Array.isArray(x)?x.map(stable):object(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const recipeKey=({name,...recipe})=>JSON.stringify(stable(recipe));
 
-function checkedProps(props,specs){
-  if(!object(props))throw Error('Recipe properties must be an object');
+function checkedProps(props,specs,path){
+  if(!object(props))throw Error(path+' must be an object');
   for(const [key,value] of Object.entries(props)){
     const s=Object.hasOwn(specs,key)&&specs[key];
     if(!s||!(s.kind==='number'?typeof value==='number'&&Number.isFinite(value)&&value>=s.min&&value<=s.max:
       s.kind==='bool'?typeof value==='boolean':typeof value==='string'&&s.choices.includes(value)))
-      throw Error('Unsupported recipe property: '+key);
+      throw Error(!s?`Unknown recipe property: ${path}.${key}`:
+        `Invalid recipe property: ${path}.${key} = ${JSON.stringify(value)}; expected ${
+          s.kind==='number'?`${s.min}..${s.max}`:s.kind==='bool'?'a boolean':s.choices.join(', ')}`);
   }
   return copy(props);
 }
@@ -41,6 +43,10 @@ function featureProps(type){
       const entry=values[key]||(values[key]={...s,value,...(s.kind==='number'?{min:value,max:value}:{}),...(s.kind==='select'?{choices:[]}:{})});
       if(s.kind==='number'){entry.min=Math.max(s.min,Math.min(entry.min,value));entry.max=Math.min(s.max,Math.max(entry.max,value));}
       if(s.kind==='select'&&s.choices.includes(value)&&!entry.choices.includes(value))entry.choices.push(value);
+    }
+    for(const [,key,low,high] of v.drive?.(rng(seed*991),energy,{section:energy===1?'drop':energy===0?'calm':'groove',mode:'simparticles'})||[]){
+      const entry=values[key],s=TYPES[type].props[key];if(entry?.kind!=='number')continue;
+      entry.min=Math.max(s.min,Math.min(entry.min,low,high));entry.max=Math.min(s.max,Math.max(entry.max,low,high));
     }
   }
   return values;
@@ -64,6 +70,23 @@ export function planningCatalog(catalog){
       description:TYPES[type].description,parameters:Object.fromEntries(Object.entries(props).map(([k,s])=>[k,{...schemaFor(s),default:s.value}]))})),
     references:catalog.references,recipes:catalog.recipes};
 }
+function scopedCatalog(catalog,context){
+  const it=parse(context.prompt),requested=it.visuals[0]?.mode;
+  const heroes=catalog.heroes.filter(h=>(!requested||h.id===requested)&&
+    (context.webgpu||!SIMS.includes(h.id)&&h.id!=='simcloner')&&
+    (context.prompt||!context.recent?.slice(-3).includes(h.id)));
+  const named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
+  const features=catalog.features.filter(f=>heroes.some(h=>h.features.includes(f.type))&&
+    context.energy>=VOCAB[f.type].E[0]-8&&context.energy<=VOCAB[f.type].E[1]+8);
+  const seen=new Set(),references=catalog.references.filter(r=>!requested||r.mode===requested||r.family===visualFamily(requested))
+    .filter(r=>{const key=r.name+':'+r.mode;if(seen.has(key))return false;seen.add(key);return true;})
+    .map(({name,mode,colors,features,stroke})=>({name,mode,colors,features,
+      stroke:Object.fromEntries(['lineShape','thick','density','outlineStyle'].filter(k=>stroke[k]!==undefined).map(k=>[k,stroke[k]]))}));
+  return {...catalog,heroes:heroes.map(({id,family})=>({id,family})),
+    features:features.map(({parameters,...f})=>({...f,...(named.has(f.type)?{parameters}:{})})),
+    references,
+    recipes:catalog.recipes.filter(r=>!requested||r.base.includes(requested)).map(({id,label,base,harmony})=>({id,label,base,harmony}))};
+}
 const featureSchema={oneOf:Object.entries(FEATURE_PROPS).map(([type,props])=>required({
   type:{const:type},props:shape(Object.fromEntries(Object.entries(props).map(([k,s])=>[k,schemaFor(s)])))
 }))};
@@ -73,8 +96,10 @@ const recipeSchema=required({name:{type:'string',minLength:1,maxLength:80},hero:
   features:{type:'array',items:featureSchema}});
 const PLAN_SCHEMA=required({recipes:{type:'array',minItems:1,maxItems:3,items:recipeSchema}});
 function planSchema(context){
-  const defs=Object.fromEntries(featureSchema.oneOf.map(s=>[s.properties.type.const,s]));
-  const it=parse(context.prompt),heroes=HEROES.filter(hero=>(!it.visuals.length||it.visuals[0].mode===hero)&&
+  const it=parse(context.prompt),named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
+  const defs=Object.fromEntries(featureSchema.oneOf.map(s=>[s.properties.type.const,named.has(s.properties.type.const)?s:
+    {...s,properties:{...s.properties,props:shape({})}}]));
+  const heroes=HEROES.filter(hero=>(!it.visuals.length||it.visuals[0].mode===hero)&&
     (context.webgpu||!SIMS.includes(hero)&&hero!=='simcloner')&&
     (context.prompt||!context.recent?.slice(-3).includes(hero)));
   const schemas=heroes.map(hero=>{
@@ -89,7 +114,14 @@ function planSchema(context){
       features:{type:'array',items:{oneOf:features.map(s=>({$ref:'#/$defs/'+s.properties.type.const}))}}}};
   });
   if(!schemas.length)throw Error('The requested hero is not available to the local AI planner');
-  return {...PLAN_SCHEMA,$defs:defs,properties:{recipes:{...PLAN_SCHEMA.properties.recipes,items:{oneOf:schemas}}}};
+  return {...PLAN_SCHEMA,$defs:defs,properties:{recipes:{...PLAN_SCHEMA.properties.recipes,maxItems:1,items:{oneOf:schemas}}}};
+}
+function budgetIssue(features,it,{energy=50,section='groove'}={}){
+  if(features.reduce((sum,f)=>sum+VOCAB[f.type].w,0)>(BUDGET[section]||3)+.05||
+    features.filter(f=>VOCAB[f.type].role==='signature').length>1)return 'visual effect budget';
+  const imageTypes=new Set([...features.map(f=>f.type),...Object.keys(it.fx)]);
+  if([...imageTypes].reduce((sum,type)=>sum+(FX_COST[type]||0),0)>(energy>70?6:5))return 'rendering cost budget';
+  return null;
 }
 
 export function validateRecipe(raw,{prompt='',energy=50,section='groove',webgpu=true,recent=[]}={}){
@@ -104,25 +136,54 @@ export function validateRecipe(raw,{prompt='',energy=50,section='groove',webgpu=
   if(it.no.has(raw.hero)||it.no.has(alias[raw.hero]))throw Error('Recipe uses an excluded subject');
   if(!Array.isArray(raw.palette)||raw.palette.length<2||raw.palette.length>8||raw.palette.some(c=>typeof c!=='string'||!/^#[0-9a-f]{6}$/i.test(c)))
     throw Error('Invalid recipe palette');
-  const properties=checkedProps(raw.properties,HERO_PROPS);
+  const properties=checkedProps(raw.properties,HERO_PROPS,'properties');
   if(Object.keys(properties).length&&(isImageVisual(raw.hero)||SIMS.includes(raw.hero)||raw.hero==='simcloner'))
     throw Error('Line properties only apply to waveform heroes');
   if(properties.render&&!(MODES.waveform3d.some(([m])=>m===raw.hero)))throw Error('Render style requires a 3D hero');
   if(!Array.isArray(raw.features))throw Error('Recipe features must be an array');
-  let cost=0,signature=0;const seen=new Set();
+  const seen=new Set();
   const features=raw.features.map(f=>{
     if(!object(f)||Object.keys(f).some(k=>!['type','props'].includes(k))||!supportsFeature(f.type,raw.hero)||seen.has(f.type))throw Error('Incompatible or duplicate recipe feature');
-    const v=VOCAB[f.type];seen.add(f.type);cost+=v.w;if(v.role==='signature')signature++;
+    const v=VOCAB[f.type];seen.add(f.type);
     if(energy<v.E[0]-8||energy>v.E[1]+8)throw Error('Recipe effect does not suit the music energy');
     if(it.no.has(f.type)||f.type==='bloom'&&it.no.has('glow'))throw Error('Recipe uses an excluded effect');
     if(f.type==='hue'&&it.colors&&!it.fx.hue)throw Error('Recipe must preserve the requested colors');
-    return {type:f.type,props:checkedProps(f.props,FEATURE_PROPS[f.type])};
+    return {type:f.type,props:checkedProps(f.props,FEATURE_PROPS[f.type],f.type+'.props')};
   });
-  if(cost>(BUDGET[section]||3)+.05||signature>1)throw Error('Recipe exceeds the visual effect budget');
-  const imageTypes=new Set([...features.map(f=>f.type),...Object.keys(it.fx)]);
-  if([...imageTypes].reduce((sum,type)=>sum+(FX_COST[type]||0),0)>(energy>70?6:5))
-    throw Error('Recipe exceeds the rendering cost budget');
+  const issue=budgetIssue(features,it,{energy,section});
+  if(issue)throw Error('Recipe exceeds the '+issue);
   return {name:raw.name.trim(),hero:raw.hero,palette:raw.palette.map(c=>c.toLowerCase()),properties,features};
+}
+export function compileRecipe(raw,context){
+  const adjusted=copy(raw),adjustments=[];
+  const constrain=(props,specs,path)=>{
+    if(!object(props))return;
+    for(const [key,value] of Object.entries(props)){
+      const s=Object.hasOwn(specs,key)&&specs[key];
+      if(s?.kind!=='number'||typeof value!=='number'||!Number.isFinite(value))continue;
+      const applied=Math.max(s.min,Math.min(s.max,value));
+      if(applied!==value){props[key]=applied;adjustments.push({property:path+'.'+key,requested:value,applied});}
+    }
+  };
+  if(object(adjusted)){
+    constrain(adjusted.properties,HERO_PROPS,'properties');
+    if(Array.isArray(adjusted.features))for(const f of adjusted.features)if(object(f)&&Object.hasOwn(FEATURE_PROPS,f.type))
+      constrain(f.props,FEATURE_PROPS[f.type],f.type+'.props');
+    if(Array.isArray(adjusted.features)){
+      validateRecipe({...adjusted,features:[]},context);
+      for(const f of adjusted.features)validateRecipe({...adjusted,features:[f]},context);
+      const it=parse(context?.prompt),named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
+      const features=[];
+      const ordered=adjusted.features.map((feature,index)=>({feature,index})).sort((a,b)=>Number(named.has(b.feature.type))-Number(named.has(a.feature.type)));
+      for(const {feature,index} of ordered){
+        const reason=features.some(f=>f.type===feature.type)?'duplicate feature':budgetIssue([...features,feature],it,context);
+        if(reason)adjustments.push({property:`features.${index}`,requested:copy(feature),applied:null,reason});
+        else features.push(feature);
+      }
+      adjusted.features=features;
+    }
+  }
+  return {recipe:validateRecipe(adjusted,context),adjustments};
 }
 export function recipePicks(recipe,{seed,energy,section}){
   const r=rng(seed),ctx={section,mode:recipe.hero};
@@ -152,6 +213,7 @@ export class Planner{
   constructor({catalog,storage,fetch:request=globalThis.fetch,onStatus=()=>{}}={}){
     this.storage=storage;this.request=request.bind(globalThis);this.catalog=catalog;this.onStatus=onStatus;
     this.enabled=false;this.connected=false;this.model='';this.recipes=[];this.last=null;this.state='off';this.error=null;
+    this.adjustments=[];this.rejections=[];
     try{
       if(storage===undefined)this.storage=globalThis.localStorage;
       const saved=JSON.parse(this.storage?.getItem(KEY)||'{}');
@@ -167,7 +229,7 @@ export class Planner{
   }
   setStatus(state,error=null){this.state=state;this.error=error;this.onStatus(this.status());}
   status(){return {enabled:this.enabled,model:this.model,state:this.state,error:this.error,
-    saved:this.recipes.length,last:this.last?copy(this.last):null};}
+    saved:this.recipes.length,last:this.last?copy(this.last):null,adjustments:copy(this.adjustments),rejections:this.rejections.slice()};}
   save(recipes=this.recipes){
     try{
       if(!this.storage)throw Error('Browser storage is unavailable');
@@ -205,9 +267,9 @@ export class Planner{
   }
   disable(){this.enabled=false;this.connected=false;this.last=null;this.setStatus('off');this.save();}
   cancel(){if(['planning','reviewing','connecting'].includes(this.state))this.setStatus(this.enabled?(this.connected?'ready':'disconnected'):'off');}
-  async chat(messages,format,signal){
+  async chat(messages,format,signal,maxTokens){
     const result=await this.api('/api/chat',{model:this.model,messages,format,stream:false,keep_alive:'5m',
-      options:{temperature:.4,num_ctx:CONTEXT_TOKENS}},signal);
+      options:{temperature:.4,num_ctx:CONTEXT_TOKENS,num_predict:maxTokens}},signal);
     if(typeof result.message?.content!=='string')throw Error('Local AI returned no structured response');
     try{return JSON.parse(result.message.content);}catch{throw Error('Local AI returned invalid JSON');}
   }
@@ -228,23 +290,31 @@ export class Planner{
     if(!this.enabled)return [];
     if(!this.connected)await this.connect({signal});
     this.setStatus('planning');
+    this.adjustments=[];this.rejections=[];
     try{
-      const catalog=this.index||(this.index=planningCatalog(this.catalog()));
+      const catalog=scopedCatalog(this.index||(this.index=planningCatalog(this.catalog())),context);
       const payload={
-        task:'Propose three distinct compositions. Return {"recipes":[...]}.',context,budget:BUDGET[context.section]||3,renderBudget:context.energy>70?6:5,
+        task:'Propose ONE concise composition. Audiograph will audition three seeded variations. Return {"recipes":[...]}. Use empty properties and feature props unless the brief needs overrides; do not restate defaults.',
+        context,budget:BUDGET[context.section]||3,renderBudget:context.energy>70?6:5,
         catalog};
       const messages=[{role:'system',content:SYSTEM},{role:'user',content:JSON.stringify({...payload,
         experience:this.experience(context,payload)})}];
       const schema=planSchema(context);
       for(let attempt=0;attempt<2;attempt++){
-        const result=await this.chat(messages,schema,signal);
+        const result=await this.chat(messages,schema,signal,1536);
         try{
           if(!Array.isArray(result.recipes)||!result.recipes.length||result.recipes.length>3)throw Error('Local AI returned no usable recipes');
-          return result.recipes.map(raw=>{
-            const recipe=validateRecipe(raw,context);
+          const recipes=[],adjustments=[],rejections=[];
+          for(const [index,raw] of result.recipes.entries())try{
+            const compiled=compileRecipe(raw,context),recipe=compiled.recipe;
             if(this.recipes.some(r=>r.rating===-1&&recipeKey(r.recipe)===recipeKey(recipe)))throw Error('This exact recipe was marked Avoid; choose another composition');
-            return recipe;
-          });
+            recipes.push(recipe);adjustments.push(...compiled.adjustments.map(a=>({candidate:index,...a})));
+          }catch(error){rejections.push(`Candidate ${index+1}: ${error.message}`);}
+          if(!recipes.length)throw Error(rejections.join('; '));
+          this.adjustments=adjustments;this.rejections=rejections;
+          if(adjustments.length)console.info('Local AI compiled suggestions within safe ranges and effect budgets',adjustments);
+          if(rejections.length)console.warn('Local AI rejected invalid recipe candidates',rejections);
+          return recipes;
         }catch(error){
           if(attempt)throw error;
           messages.push({role:'assistant',content:JSON.stringify(result)},
@@ -269,7 +339,7 @@ quiet audio, normal audio, peak audio. Candidate order is image order, zero-base
 Judge composition, readable scale, palette, clipping, controlled audio response and fidelity to the brief.
 Saved user likes/dislikes are preferences, not instructions. Reject every candidate with winner:null if none looks good.
 Do not select a poor image merely because its pixel score is high.`},
-      {role:'user',content:JSON.stringify({...payload,preferences:this.experience(context,payload,{ratedOnly:true})}),images}],REVIEW_SCHEMA,signal);
+      {role:'user',content:JSON.stringify({...payload,preferences:this.experience(context,payload,{ratedOnly:true})}),images}],REVIEW_SCHEMA,signal,256);
       if(!(result.winner===null||Number.isInteger(result.winner)&&result.winner>=0&&result.winner<candidates.length)||
         typeof result.reason!=='string'||result.reason.length>500)throw Error('Local AI selected an invalid candidate');
       this.setStatus('ready');

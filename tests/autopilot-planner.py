@@ -43,13 +43,15 @@ with sync_playwright() as p:
                     "hero": hero,
                     "palette": ["#082038", "#16a6b0", "#ecc56d"],
                     "properties": {"thick": 1.5, "height": 40, "outline": True,
-                                   "outlineStyle": "connected", "outlineWeight": 1.5},
-                    "features": [{"type": "lens", "props": {"vignette": 40}}],
+                                   "outlineStyle": "connected", "outlineWeight": 1.5, "outlineOpacity": 95},
+                    "features": [{"type": "lens", "props": {"vignette": 40}},
+                                 {"type": "wave", "props": {"amount": 25}},
+                                 {"type": "bulge", "props": {"amount": 15}}],
                 } for i in range(3)]
                 if mode["value"] == "bad-plan":
                     for recipe in recipes:
                         recipe["hero"] = "fractal"
-                result = {"message": {"content": json.dumps({"recipes": recipes})}}
+                result = {"message": {"content": json.dumps({"recipes": recipes[:1]})}}
         route.fulfill(status=200, json=result, headers={"Access-Control-Allow-Origin": "*"})
 
     page.route("http://127.0.0.1:11434/**", respond)
@@ -76,10 +78,15 @@ with sync_playwright() as p:
     selected = create("sphere, no glow")
     assert selected["quality"]["source"] == "local-ai"
     assert selected["quality"]["recipe"]["name"].startswith("Model composition")
+    assert len(selected["quality"]["receipts"]) == 3, "A single concise model plan still gets three rendered auditions"
+    assert selected["quality"]["recipe"]["properties"]["outlineOpacity"] == 75
+    assert any(a["property"] == "properties.outlineOpacity" for a in selected["quality"]["adjustments"])
     assert selected["quality"]["seed"] == [r["seed"] for r in selected["quality"]["receipts"] if r["accepted"]][-1]
     assert page.evaluate("""() => pro.getProject().layers.some(g=>g.opacity>0&&
       g.nodes.some(n=>n.type==='waveform3d'&&n.props.mode==='sphere')&&
-      g.nodes.some(n=>n.type==='lens'&&n.props.vignette===40))""")
+      g.nodes.some(n=>n.type==='lens'&&n.props.vignette===40)&&
+      g.nodes.some(n=>n.type==='wave'&&n.props.amount===25)&&
+      g.nodes.some(n=>n.type==='bulge'&&n.props.amount===15))""")
     assert page.evaluate("pro.autopilot.planner.status().saved") == 1
     preview = next(r["body"]["messages"][1]["images"][0] for r in requests
                    if r["path"] == "chat" and "images" in r["body"]["messages"][1])
