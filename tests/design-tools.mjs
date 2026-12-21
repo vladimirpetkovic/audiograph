@@ -1,0 +1,363 @@
+import assert from 'node:assert/strict';
+import {describeDesign,designCatalog,designEditSchema,applyDesignEdits} from '../pro/design-tools.js';
+import {project,node,validate,SCENE_CAMERA_PROPS,LIMITS} from '../pro/graph.js';
+import {parse} from '../pro/autopilot.js';
+
+const clone=value=>structuredClone(value);
+const named=(id,type,props={})=>({...node(type,0,0,props),id});
+const wire=(from,out,to,input)=>({from,out,to,input});
+const base=validate({...project(),layers:[{
+  id:'scene',name:'Scene',visible:true,opacity:1,blend:'source-over',
+  nodes:[named('sound','audioIn'),named('hero','waveform3d',{mode:'sphere',render:'normal'}),named('colors','palette'),named('out','output')],
+  edges:[wire('sound','audio','hero','audio'),wire('hero','shape','colors','shape'),wire('colors','shape','out','image')]
+}]});
+const change=(node,props,layer='scene')=>({op:'setNode',layer,node,props});
+const add=(id,type,props={},layer='scene')=>({op:'addNode',layer,id,type,props});
+const connect=(from,out,to,input,layer='scene')=>({op:'connect',layer,from,out,to,input});
+const disconnect=(from,out,to,input,layer='scene')=>({...connect(from,out,to,input,layer),op:'disconnect'});
+const reject=(edits,pattern,source=base,context={})=>{
+  const before=clone(source),beforeEdits=clone(edits);
+  assert.throws(()=>applyDesignEdits(source,edits,context),pattern);
+  assert.deepEqual(source,before,'Rejected transactions must not mutate the source');
+  assert.deepEqual(edits,beforeEdits,'Rejected transactions must not mutate edits');
+};
+
+const snapshot=clone(base);
+const edits=[
+  change('hero',{mode:'torus',size:80,moveX:12,turn:25}),
+  add('material','material',{surface:'custom',surfaceColor:'#c08040',metallic:90,roughness:15}),
+  add('light','light',{key:150,angle:35,height:60}),
+  add('response','soundEffector',{moveY:40,scaleY:80}),
+  disconnect('hero','shape','colors','shape'),
+  connect('hero','shape','response','shape'),
+  connect('response','shape','material','shape'),
+  connect('material','shape','light','shape'),
+  connect('light','shape','colors','shape'),
+  {op:'setCamera',props:{zoom:12.5,turn:-25,tilt:22,focal:'50',motion:'orbit',speed:12,audio:20,px:.2}},
+  {op:'setLayer',layer:'scene',opacity:.8,blend:'screen',visible:true},
+  {op:'setBackground',color:'#101820'}
+];
+const beforeEdits=clone(edits),designed=applyDesignEdits(base,edits);
+assert.deepEqual(base,snapshot);
+assert.deepEqual(edits,beforeEdits);
+assert.equal(designed.layers[0].nodes.find(n=>n.id==='hero').props.mode,'torus');
+assert.equal(designed.layers[0].nodes.find(n=>n.id==='material').props.metallic,90);
+assert.equal(designed.layers[0].nodes.find(n=>n.id==='light').props.key,150);
+assert.equal(designed.layers[0].nodes.find(n=>n.id==='response').props.moveY,40);
+assert(designed.layers[0].edges.some(e=>e.from==='material'&&e.to==='light'));
+assert.equal(designed.settings.camera.focal,'50');
+assert.equal(designed.settings.camera.zoom,12.5);
+assert.equal(designed.settings.background,'#101820');
+assert.equal(designed.layers[0].opacity,.8);
+assert.equal(designed.layers[0].blend,'screen');
+designed.layers[0].nodes[0].props.gain=4;
+assert.equal(base.layers[0].nodes[0].props.gain,1,'Returned projects share no nested data');
+
+const bridged=applyDesignEdits(base,[{op:'removeNode',layer:'scene',node:'colors'}]);
+assert(bridged.layers[0].edges.some(e=>e.from==='hero'&&e.to==='out'));
+assert(!bridged.layers[0].nodes.some(n=>n.id==='colors'));
+reject([{op:'removeNode',layer:'scene',node:'hero'}],/explicit rewiring/);
+const fan=applyDesignEdits(base,[add('mirror','mirror'),connect('hero','shape','mirror','shape')]);
+reject([{op:'removeNode',layer:'scene',node:'hero'}],/explicit rewiring of branches/,fan);
+const branch=applyDesignEdits(base,[
+  disconnect('sound','audio','hero','audio'),{op:'removeNode',layer:'scene',node:'hero'}
+]);
+assert(!branch.layers[0].nodes.some(n=>n.id==='hero'));
+const second=applyDesignEdits(base,[
+  {op:'addLayer',id:'overlay',name:'Overlay'},
+  add('caption','plainText',{text:'AUDIO',color:'#ffffff'},'overlay'),
+  add('overlay-out','output',{},'overlay'),connect('caption','image','overlay-out','image','overlay'),
+  {op:'setLayer',layer:'overlay',opacity:.6,visible:false,blend:'lighter'}
+]);
+assert.equal(second.layers.length,2);
+assert.equal(second.layers[1].nodes[0].props.text,'AUDIO');
+assert.equal(second.layers[1].visible,false);
+assert.equal(applyDesignEdits(second,[{op:'removeLayer',layer:'overlay'}]).layers.length,1);
+reject([{op:'removeLayer',layer:'scene'}],/1–4/);
+reject([{op:'removeLayer',layer:'absent'}],/Missing layer/);
+reject([{op:'addLayer',id:'hero',name:'Collision'}],/Duplicate ID/);
+reject([{op:'addLayer',id:'empty',name:'  '}],/blank/);
+reject(Array.from({length:LIMITS.layers},(_,i)=>({op:'addLayer',id:'extra'+i,name:'Extra'})),/1–4/);
+
+reject([connect('hero','shape','colors','shape')],/one connection/);
+reject([connect('colors','shape','hero','mask')],/Cycle/);
+reject([connect('hero','object','sound','gain')],/Type mismatch/);
+reject([connect('sound','audio','hero','missing')],/port/);
+reject([connect('sound','audio','hero','opt_arbitrary')],/port/);
+reject([connect('missing','shape','out','image')],/Missing node/);
+reject([disconnect('sound','bass','hero','audio')],/Missing connection/);
+reject([add('hero','value')],/Duplicate ID/);
+reject([add('out2','output')],/one Output/);
+reject([add('../id','value')],/Invalid/);
+reject([change('missing',{gain:2})],/Missing node/);
+reject([{op:'setNode',layer:'missing',node:'hero',props:{}}],/Missing layer/);
+reject([change('hero',{size:90}),change('hero',{size:9999})],/finite number/);
+reject([change('hero',{look:{_zoom:200}})],/forbidden property/);
+reject([change('hero',{opts:{pG3Nx:9999}})],/forbidden property/);
+reject([change('hero',{chips:{mode:'Fractal'}})],/forbidden property/);
+reject([change('hero',{arbitrary:{}})],/forbidden property/);
+reject([change('hero',{size:'90'})],/finite number/);
+reject([change('hero',{size:NaN})],/finite number/);
+reject([change('hero',{size:Infinity})],/finite number/);
+reject([change('hero',{render:'invented'})],/forbidden value/);
+reject([change('hero',{outline:1})],/boolean/);
+reject([add('unknown','not-a-type')],/unknown design feature/);
+for(const type of ['shader','cellular','aiModel','aiPrompt','aiRender','liveData','computer','webcam','camera','lut','templateMorph','lights','camera3d','image','video','imageEQ','splat'])
+  reject([add('forbidden',type)],/Forbidden/);
+for(const mode of ['sine','fractal','cellular','custom'])
+  reject([add('bad-visual','waveform2d',{mode})],/forbidden value/);
+reject([change('hero',{mode:'model'})],/forbidden value/);
+reject([add('code','waveform2d',{fnX:'alert(1)'})],/forbidden property/);
+reject([add('null-props','value',null)],/must be an object/);
+reject([change('hero',new Date())],/must be an object/);
+reject([change('colors',{stops:[{c:'#ffffff',a:1.1},{c:'#000000'}]})],/finite number/);
+reject([change('colors',{stops:[{c:'#ffffff',url:'https://remote.invalid'},{c:'#000000'}]})],/forbidden property/);
+reject([change('colors',{stops:['#ffffff','#000000']})],/must be an object/);
+reject([change('colors',{solid:'red'})],/forbidden value/);
+reject([change('colors',{stops:[{c:'#ffffff'}]})],/Invalid array/);
+reject([{op:'setCamera',props:{zoom:0}}],/finite number/);
+reject([{op:'setCamera',props:{focal:50}}],/forbidden value/);
+reject([{op:'setCamera',props:{code:'javascript'}}],/forbidden property/);
+reject([{op:'setLayer',layer:'scene',opacity:2}],/finite number/);
+reject([{op:'setLayer',layer:'scene',visible:'yes'}],/boolean/);
+reject([{op:'setLayer',layer:'scene',blend:'invented'}],/forbidden value/);
+reject([{op:'setLayer',layer:'scene',media:{}}],/operation property/);
+reject([{op:'setBackground',color:'url(https://remote.invalid)'}],/forbidden value/);
+reject([{op:'eval',code:'anything'}],/Unknown design operation/);
+reject([{op:'addNode',layer:'scene',id:'new'}],/type is required/);
+reject([],/1–256/);
+reject(Array(257).fill({op:'setBackground',color:'#000000'}),/1–256/);
+reject([change('hero',{})],/prompt/,base,{prompt:42});
+
+// Use the engine's full camera ranges, not legacy camera-node zoom limits.
+const close=applyDesignEdits(base,[{op:'setCamera',props:{zoom:SCENE_CAMERA_PROPS.zoom.min}}]);
+assert.equal(close.settings.camera.zoom,.01);
+const audio=applyDesignEdits(base,[
+  add('lfo','oscillator',{wave:'sine',rate:.3}),add('mix','math',{op:'multiply',b:.5}),
+  connect('sound','bass','mix','a'),connect('mix','value','hero','size'),
+  add('eq','spectrum',{eq32:130,eq1k:80}),disconnect('sound','audio','hero','audio'),
+  connect('sound','audio','eq','audio'),connect('eq','audio','hero','audio')
+]);
+assert(audio.layers[0].edges.some(e=>e.from==='mix'&&e.input==='size'));
+assert.equal(audio.layers[0].nodes.find(n=>n.id==='eq').props.eq32,130);
+const clones=applyDesignEdits(base,[
+  add('clones','cloner',{countX:4,countY:3,countZ:2,layout:'grid'}),
+  disconnect('hero','shape','colors','shape'),connect('hero','object','clones','object'),
+  connect('clones','shape','colors','shape')
+]);
+assert.equal(clones.layers[0].nodes.find(n=>n.id==='clones').props.countX,4);
+reject([add('b1','bloom'),add('b2','blur'),add('b3','lens'),add('b4','trails')],/Rendering cost budget/);
+reject([add('too-many','cloner',{countX:60,countY:60,countZ:60})],/instance budget/);
+reject([add('too-many','cloner',{layout:'network',countX:20,countY:20,countZ:10})],/instance budget/);
+reject([add('fraction','cloner',{countX:4.5})],/integer/);
+reject(Array.from({length:LIMITS.emitters},(_,i)=>add('renderer'+i,'waveform2d')),/renderer nodes per project/);
+reject(Array.from({length:LIMITS.nodes},(_,i)=>add('number'+i,'value')),/nodes and/);
+
+const media=clone(base);
+const imported=named('imported','waveform3d',{mode:'model',render:'normal'});
+imported.media={main:{key:'a'.repeat(32),name:'/private/original/model.glb'}};
+imported.props.look={_zoom:120};imported.props.opts={pCustom:12};
+media.layers[0].nodes.push(imported);
+const retained=applyDesignEdits(media,[change('imported',{moveY:15})]);
+assert.deepEqual(retained.layers[0].nodes.find(n=>n.id==='imported').media,imported.media);
+assert.deepEqual(retained.layers[0].nodes.find(n=>n.id==='imported').props.look,imported.props.look);
+assert.deepEqual(retained.layers[0].nodes.find(n=>n.id==='imported').props.opts,imported.props.opts);
+reject([change('imported',{media:{main:{key:'b'.repeat(32)}}})],/forbidden property/,media);
+reject([{...change('imported',{}),media:{}}],/operation property/,media);
+const evidence=describeDesign(media),serialized=JSON.stringify(evidence);
+assert(!serialized.includes('/private')&&!serialized.includes('model.glb')&&!serialized.includes('a'.repeat(32)));
+assert(!serialized.includes('"look"')&&!serialized.includes('"opts"')&&!serialized.includes('"chips"'));
+assert(evidence.layers[0].nodes.find(n=>n.id==='imported').importedMedia);
+assert(evidence.layers[0].edges.some(e=>e.from==='hero'&&e.to==='colors'));
+const compactHero=evidence.layers[0].nodes.find(n=>n.id==='hero').props;
+assert(!Object.hasOwn(compactHero,'words')&&!Object.hasOwn(compactHero,'size')&&!Object.hasOwn(compactHero,'moveX'),
+  'Descriptions omit inactive text and unchanged numeric controls');
+assert(!Object.hasOwn(evidence.layers[0].nodes.find(n=>n.id==='colors').props,'solid'),
+  'Ramp descriptions omit unused solid colors');
+assert(!Object.hasOwn(describeDesign(applyDesignEdits(base,[change('colors',{mode:'solid'})])).layers[0].nodes.find(n=>n.id==='colors').props,'stops'),
+  'Solid palette descriptions omit unused ramp arrays');
+const observed=describeDesign(applyDesignEdits(base,edits));
+assert.equal(observed.settings.camera.focal,'50');
+assert.equal(observed.layers[0].nodes.find(n=>n.id==='material').props.metallic,90);
+
+const cat=designCatalog(base,['material','light','soundEffector']),schema=designEditSchema(base,['material','light','soundEffector']);
+for(const type of ['material','light','soundEffector','randomEffector','cloner','palette','spectrum','imageTransform','ocean','waveform3d','math'])
+  assert(cat.features.some(f=>f.type===type),type+' must be discoverable');
+for(const type of ['shader','cellular','aiModel','camera3d','lut','templateMorph'])
+  assert(!cat.features.some(f=>f.type===type));
+assert(cat.features.find(f=>f.type==='material').controls.metallic.maximum===100);
+assert(!cat.features.find(f=>f.type==='cloner').controls,'Inactive types stay compact');
+assert.deepEqual(cat.features.filter(f=>f.controls).map(f=>f.type).sort(),
+  ['audioIn','waveform3d','palette','output','material','light','soundEffector'].sort(),
+  'Only active or explicitly inspected types expose detailed controls');
+assert(!cat.features.find(f=>f.type==='waveform3d').controls.mode.enum.includes('model'));
+assert(!cat.features.find(f=>f.type==='waveform3d').controls.look);
+assert.equal(cat.camera.zoom.minimum,SCENE_CAMERA_PROPS.zoom.min);
+assert.equal(schema.type,'array');
+assert.deepEqual(Object.keys(schema.$defs).sort(),['audioIn','waveform3d','palette','output','material','light','soundEffector'].sort());
+assert(!schema.$defs.cloner);
+assert.equal(schema.$defs.material.additionalProperties,false);
+assert(!schema.$defs.waveform3d.properties.opts);
+assert(!schema.$defs.waveform3d.properties.mode.enum.includes('fractal'));
+assert(schema.items.oneOf.find(s=>s.properties.op.const==='addNode'&&s.properties.type.const==='material').properties.props.$ref.endsWith('/material'));
+assert(JSON.stringify(designEditSchema(base)).length<16000,'Default schema should fit small-model context');
+schema.items.oneOf.find(s=>s.properties.op.const==='setCamera').properties.props.properties.zoom.minimum=-1;
+assert.equal(designEditSchema(base).items.oneOf.find(s=>s.properties.op.const==='setCamera').properties.props.properties.zoom.minimum,.01,
+  'Callers cannot change validation by modifying a returned schema');
+assert.throws(()=>designCatalog(base,['shader']),/Forbidden/);
+assert.throws(()=>designEditSchema(base,['invented']),/unknown/);
+assert.throws(()=>designCatalog(base,'light'),/array/);
+const nestedSchema={oneOf:[{type:'object',properties:{action:{const:'inspect'}}},{
+  type:'object',properties:{action:{const:'edit'},edits:designEditSchema(base,['material','light'],{
+    refRoot:'#/oneOf/1/properties/edits'
+  })}
+}]};
+function resolvedReferences(schema,root=schema){
+  if(!schema||typeof schema!=='object')return 0;
+  let count=0;
+  if(schema.$ref){
+    const target=schema.$ref.slice(2).split('/').reduce((value,key)=>value?.[key.replace(/~1/g,'/').replace(/~0/g,'~')],root);
+    assert(target,'Every reference must resolve from the containing action schema document');
+    count++;
+  }
+  for(const item of Object.values(schema))count+=resolvedReferences(item,root);
+  return count;
+}
+assert(resolvedReferences(nestedSchema)>0);
+assert(resolvedReferences(designEditSchema(base))>0);
+assert.throws(()=>designEditSchema(base,[],{refRoot:'https://remote.invalid/schema'}),/JSON Pointer/);
+assert.throws(()=>designEditSchema(base,[],{refRoot:'#/invalid~2pointer'}),/JSON Pointer/);
+const sparseSchema=designEditSchema(base,['material','light'],{sparse:true,maxItems:12,refRoot:'#/properties/edits'});
+assert.equal(sparseSchema.maxItems,12);
+assert(resolvedReferences({type:'object',properties:{edits:sparseSchema}})>0);
+for(const type of ['audioIn','waveform3d','palette','material','light']){
+  const choices=sparseSchema.$defs[type].oneOf;
+  assert(choices.length>0);
+  for(const choice of choices){
+    const keys=Object.keys(choice.properties);
+    assert.equal(keys.length,1,'Sparse node property variants contain exactly one control');
+    assert.deepEqual(choice.required,keys,'A sparse variant requires its one control');
+    assert.equal(choice.additionalProperties,false);
+  }
+}
+assert(sparseSchema.$defs.waveform3d.oneOf.some(choice=>choice.properties.size),'Sparse inspection keeps all supported controls addressable');
+const sparseNode=sparseSchema.items.oneOf.find(s=>s.properties.op.const==='setNode');
+assert(sparseNode.properties.props.anyOf.every(s=>s.$ref&&!s.$ref.endsWith('/output')));
+const sparseCamera=sparseSchema.items.oneOf.find(s=>s.properties.op.const==='setCamera').properties.props;
+assert.equal(sparseCamera.oneOf.length,Object.keys(SCENE_CAMERA_PROPS).length);
+for(const choice of sparseCamera.oneOf){
+  assert.equal(Object.keys(choice.properties).length,1);
+  assert.deepEqual(choice.required,Object.keys(choice.properties));
+  assert.equal(choice.additionalProperties,false);
+}
+const sparseAdd=sparseSchema.items.oneOf.find(s=>s.properties.op.const==='addNode'&&s.properties.type.const==='material');
+assert.deepEqual(sparseAdd.properties.props.anyOf[0].properties,{});
+assert.equal(sparseAdd.properties.props.anyOf[0].additionalProperties,false);
+assert(sparseAdd.properties.props.anyOf[1].$ref.endsWith('/material'));
+assert(!sparseAdd.required.includes('props'),'Adding with engine defaults remains concise');
+assert.deepEqual(
+  Object.keys(designCatalog(base,['material','light']).features.find(f=>f.type==='waveform3d').controls).sort(),
+  sparseSchema.$defs.waveform3d.oneOf.map(choice=>Object.keys(choice.properties)[0]).sort(),
+  'Sparse inference keeps every inspected renderer control available');
+assert.equal(designEditSchema(base).maxItems,256,'Inference budgets do not change the default public schema');
+assert.doesNotThrow(()=>applyDesignEdits(base,Array.from({length:13},()=>({op:'setCamera',props:{zoom:10,tilt:20}}))),
+  'The runtime still accepts larger transactions and multiple properties per operation');
+for(const maxItems of [0,257,1.5,'12'])assert.throws(()=>designEditSchema(base,[],{maxItems}),/maxItems/);
+assert.throws(()=>designEditSchema(base,[],{sparse:'yes'}),/sparse/);
+assert.throws(()=>designEditSchema(base,[],{bindNodes:'yes'}),/bindNodes/);
+const bindingProject=applyDesignEdits(second,[add('glow','bloom',{},'overlay')]);
+const boundSchema=designEditSchema(bindingProject,['material'],{
+  bindNodes:true,sparse:true,maxItems:12,refRoot:'#/properties/edits'
+});
+assert(resolvedReferences({type:'object',properties:{edits:boundSchema}})>0);
+const boundSets=boundSchema.items.oneOf.filter(s=>s.properties.op.const==='setNode');
+for(const variant of boundSets){
+  const layer=bindingProject.layers.find(l=>l.id===variant.properties.layer.const);
+  assert(layer,'Bound layer IDs must be existing layer IDs, not renderer IDs');
+  const target=layer.nodes.find(n=>n.id===variant.properties.node.const);
+  assert(target,'A bound node must exist in its bound layer');
+  assert.equal(variant.properties.props.$ref,'#/properties/edits/$defs/'+target.type,
+    'Each node accepts only its own type controls');
+}
+assert(!boundSets.some(s=>s.properties.layer.const==='hero'||s.properties.node.const==='absent'));
+const boundBloom=boundSets.find(s=>s.properties.node.const==='glow');
+assert.equal(boundBloom.properties.layer.const,'overlay');
+assert.equal(boundBloom.properties.props.$ref,'#/properties/edits/$defs/bloom');
+assert(!boundSchema.$defs.bloom.oneOf.some(s=>Object.hasOwn(s.properties,'paletteMap')));
+assert(boundSchema.$defs.waveform3d.oneOf.some(s=>Object.hasOwn(s.properties,'paletteMap')));
+assert(!boundSets.some(s=>s.properties.node.const==='material'),'Inspecting a type does not invent an existing node');
+const boundRemovals=boundSchema.items.oneOf.filter(s=>s.properties.op.const==='removeNode');
+assert.equal(boundRemovals.length,bindingProject.layers.reduce((count,l)=>count+l.nodes.length,0));
+for(const variant of boundRemovals)
+  assert(bindingProject.layers.find(l=>l.id===variant.properties.layer.const)?.nodes.some(n=>n.id===variant.properties.node.const));
+assert.deepEqual(boundSchema.items.oneOf.filter(s=>s.properties.op.const==='setLayer').map(s=>s.properties.layer.const).sort(),
+  ['overlay','scene']);
+assert(boundSchema.items.oneOf.find(s=>s.properties.op.const==='connect').properties.layer.pattern,
+  'Construction connections still allow free IDs');
+assert(boundSchema.items.oneOf.find(s=>s.properties.op.const==='addNode').properties.id.pattern);
+assert(designEditSchema(bindingProject).items.oneOf.find(s=>s.properties.op.const==='setNode').properties.node.pattern,
+  'Binding is opt-in and does not change the default public schema');
+const nextRound=designEditSchema(applyDesignEdits(bindingProject,[add('new-material','material')]),[],{bindNodes:true,sparse:true});
+assert(nextRound.items.oneOf.some(s=>s.properties.op.const==='setNode'&&s.properties.node.const==='new-material'&&
+  s.properties.layer.const==='scene'&&s.properties.props.$ref==='#/$defs/material'),
+  'Regenerating the schema exposes newly created node targets');
+
+const colored=applyDesignEdits(base,[change('colors',{stops:parse('red and blue').colors.map(c=>({c,auto:false}))})]);
+assert.doesNotThrow(()=>applyDesignEdits(colored,[{op:'setCamera',props:{zoom:10}}],{prompt:'red and blue sphere'}));
+reject([change('hero',{mode:'torus'})],/requested subject/,colored,{prompt:'red and blue sphere'});
+reject([{op:'setLayer',layer:'scene',visible:false}],/requested subject/,colored,{prompt:'sphere'});
+reject([{op:'removeNode',layer:'scene',node:'colors'}],/palette or picked colors/,colored,{prompt:'red and blue sphere'});
+reject([change('colors',{stops:[{c:'#00ff00'},{c:'#11ff11'}]})],/requested colors/,colored,{prompt:'red and blue sphere'});
+reject([change('colors',{stops:[{c:'#ff0000'},{c:'#ff1111'}]})],/requested colors/,colored,{prompt:'red and blue sphere'});
+reject([change('colors',{stops:parse('red and blue').colors.map(c=>({c,auto:true}))})],/Automatic palettes/,colored,{prompt:'red and blue sphere'});
+reject([add('glow','bloom'),disconnect('colors','shape','out','image'),connect('colors','shape','glow','image'),connect('glow','image','out','image')],
+  /excluded feature/,base,{prompt:'sphere without glow'});
+reject([change('hero',{})],/excluded feature/,base,{prompt:'no sphere'});
+reject([change('hero',{})],/excluded color/,colored,{prompt:'sphere without red'});
+reject([change('hero',{})],/excluded from generation/,base,{prompt:'fractal'});
+reject([{op:'setBackground',color:'#ff0000'}],/background/,base,{prompt:'sphere on black'});
+reject([{op:'setCamera',props:{motion:'orbit'}}],/stillness/,base,{prompt:'still sphere'});
+const caption=applyDesignEdits(second,[{op:'setLayer',layer:'overlay',visible:true}],{prompt:'sphere with "AUDIO"'});
+assert.equal(caption.layers.length,2);
+reject([change('caption',{text:'WRONG'},'overlay')],/requested text/,caption,{prompt:'sphere with "AUDIO"'});
+const white=applyDesignEdits(base,[change('colors',{mode:'solid',solid:'#ffffff'})],{prompt:'white sphere'});
+reject([change('colors',{solid:'#000000'})],/requested colors/,white,{prompt:'white sphere'});
+const duo=applyDesignEdits(base,[
+  change('colors',{mode:'solid',solid:'#ff0000'}),add('second-hero','waveform3d',{mode:'torus',render:'normal'}),
+  add('second-colors','palette',{mode:'solid',solid:'#0000ff'}),add('merge','merge'),
+  disconnect('colors','shape','out','image'),connect('colors','shape','merge','a'),
+  connect('second-hero','shape','second-colors','shape'),connect('second-colors','shape','merge','b'),
+  connect('merge','image','out','image')
+],{prompt:'red sphere and blue torus'});
+reject([change('second-colors',{solid:'#ff0000'})],/requested colors/,duo,{prompt:'red sphere and blue torus'});
+const longDescription='detail '.repeat(500);
+assert.doesNotThrow(()=>applyDesignEdits(base,[{op:'setCamera',props:{zoom:10}}],{prompt:longDescription}),
+  'Valid descriptions are not rejected because of their length');
+assert.doesNotThrow(()=>applyDesignEdits(colored,[{op:'setCamera',props:{zoom:10}}],{prompt:'sphere '+longDescription+'red and blue'}),
+  'Subject and color constraints can be separated by a long description');
+reject([change('hero',{mode:'torus'})],/requested subject/,base,{prompt:longDescription+'sphere'});
+reject([change('colors',{stops:[{c:'#00ff00'},{c:'#11ff11'}]})],/requested colors/,colored,{prompt:longDescription+'red and blue sphere'});
+reject([add('glow','bloom'),disconnect('colors','shape','out','image'),connect('colors','shape','glow','image'),connect('glow','image','out','image')],
+  /excluded feature/,base,{prompt:longDescription+'sphere without glow'});
+reject([change('hero',{})],/excluded from generation/,base,{prompt:longDescription+'fractal'});
+reject([change('hero',{})],/excluded feature/,base,{prompt:' '.repeat(595)+'no sphere'});
+const goldStops=['#240b00','#c26a00','#ffc83d','#fffd85'].map(c=>({c,auto:false}));
+const gold=applyDesignEdits(base,[change('hero',{mode:'torus'}),change('colors',{mode:'toneramp',stops:goldStops,fade:1})],{prompt:'gold torus'});
+assert.doesNotThrow(()=>applyDesignEdits(gold,[{op:'setLayer',layer:'scene',blend:'screen'},change('hero',{mode:'torus'})],{prompt:'gold torus'}),
+  'The reported gold ramp is valid for unrelated layer edits and no-op subject edits');
+const autoGold=applyDesignEdits(gold,[change('colors',{stops:goldStops.map(s=>({...s,auto:true}))})]);
+assert.doesNotThrow(()=>applyDesignEdits(autoGold,[
+  add('key-light','light',{key:150}),disconnect('hero','shape','colors','shape'),
+  connect('hero','shape','key-light','shape'),connect('key-light','shape','colors','shape'),
+  {op:'setCamera',props:{zoom:12}}, {op:'setLayer',layer:'scene',blend:'screen'}
+],{prompt:'gold torus'}),'Existing automatic palette state does not invalidate unrelated lighting, camera or layer changes');
+reject([change('colors',{fade:.5})],/Automatic palettes/,autoGold,{prompt:'gold torus'});
+reject([change('colors',{stops:[{c:'#00ff00',auto:true},{c:'#11ff11',auto:true}]})],/requested colors/,autoGold,{prompt:'gold torus'});
+assert.doesNotThrow(()=>applyDesignEdits(gold,[change('colors',{
+  mode:'solid',solid:'#ffc83d',stops:goldStops.map(s=>({...s,auto:true}))
+})],{prompt:'gold torus'}),'Solid mode ignores automatic flags on unused ramp stops');
+const wrongBaseline=applyDesignEdits(gold,[change('colors',{stops:[{c:'#00ff00'},{c:'#11ff11'}]})]);
+assert.doesNotThrow(()=>applyDesignEdits(wrongBaseline,[{op:'setCamera',props:{zoom:12}}],{prompt:'gold torus'}),
+  'Unchanged pre-existing palette mismatches do not block unrelated edits');
+assert.deepEqual(base,snapshot);
+console.log('Design tools: structural graph edits, camera/layers, typed catalog/schema, constraints, budgets, media privacy and nonmutation passed');

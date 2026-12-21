@@ -140,7 +140,7 @@ export class Auditioner{
     return this.loading;
   }
   async select(candidates,options,valid){
-    const serial=++this.serial,worker=await this.ready(),receipts=[],accepted=[];let best=null;
+    const serial=++this.serial,worker=await this.ready(),receipts=[],accepted=[],rendered=[];let best=null;
     for(const c of candidates){
       if(serial!==this.serial||!valid())throw new DOMException('Audition cancelled','AbortError');
       let samples,timer,active=true;
@@ -162,10 +162,11 @@ export class Auditioner{
       const penalty=mode?(hist.slice(-4).includes(mode)?18:hist.slice(-2).some(m=>visualFamily(m)===visualFamily(mode))?8:0):0;
       quality.visualScore=quality.score;quality.score=+(quality.score-penalty).toFixed(2);quality.noveltyPenalty=penalty;
       receipts.push({seed:c.seed,...quality});
-      if(quality.accepted){const candidate={...c,quality};accepted.push(candidate);if(!best||quality.score>best.quality.score)best=candidate;}
+      const candidate={...c,quality};rendered.push(candidate);
+      if(quality.accepted){accepted.push(candidate);if(!best||quality.score>best.quality.score)best=candidate;}
     }
     if(!best&&receipts.every(r=>r.error))throw Error(receipts.map(r=>r.error).join('; '));
-    return {best,receipts,accepted};
+    return {best,receipts,accepted,rendered};
   }
   dispose(){this.serial++;this.frame?.contentWindow?.__agAudition?.dispose();this.frame?.remove();this.frame=null;this.loading=null;}
 }

@@ -25,7 +25,7 @@
           "x": 373,
           "y": -149,
           "props": {
-            "mode": "sine",
+            "mode": "linear",
             "lineShape": "cross",
             "styleSize": 30,
             "styleDensity": 45,

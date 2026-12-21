@@ -92,6 +92,21 @@ const planner=new Planner({catalog:()=>featureCatalog(),storage,fetch:request});
 assert.deepEqual(await planner.propose(context),[]);assert.equal(requests.length,0,'Disabled planner makes no network requests');
 await planner.connect();assert.equal(planner.status().model,'vision:small');
 assert(!requests.some(r=>r.body?.model==='cloud:cloud'));
+const modelStore=new Map([['agpro.planner.v1',JSON.stringify({version:1,enabled:true,model:'qwen2.5vl:3b',recipes:[]})]]);
+const modelStorage={getItem:k=>modelStore.get(k),setItem:(k,v)=>modelStore.set(k,v)};
+const localModels=async url=>Response.json(url.endsWith('/tags')?
+  {models:[{name:'qwen2.5vl:3b'},{name:'qwen2.5vl:7b'},{name:'qwen3.5:35b'}]}:{capabilities:['completion','vision']});
+const preferred=new Planner({catalog:()=>featureCatalog(),storage:modelStorage,fetch:localModels});
+await preferred.connect();
+assert.equal(preferred.model,'qwen3.5:35b','Upgrade the earlier default when the stronger local model is installed');
+const lighter=new Planner({catalog:()=>featureCatalog(),storage:modelStorage,fetch:async url=>Response.json(url.endsWith('/tags')?
+  {models:[{name:'qwen2.5vl:3b'},{name:'qwen2.5vl:7b'}]}:{capabilities:['completion','vision']})});
+await lighter.connect();
+assert.equal(lighter.model,'qwen2.5vl:7b','Use the lighter local vision model when the 35B model is unavailable');
+await preferred.connect({model:'qwen2.5vl:3b'});
+const pinned=new Planner({catalog:()=>featureCatalog(),storage:modelStorage,fetch:localModels});
+await pinned.connect();
+assert.equal(pinned.model,'qwen2.5vl:3b','An explicit model choice survives reconnecting and reloading');
 responses.push({recipes:[{...recipe,hero:'fractal'}]},{recipes:[recipe]});
 assert.deepEqual(await planner.propose(context),[valid],'A rejected model plan gets one explicit repair attempt');
 assert(requests.at(-1).body.messages.at(-1).content.includes('Validation failed'));
@@ -136,6 +151,19 @@ const many=Array.from({length:300},(_,i)=>({recipe:{...recipe,name:'Recipe '+i},
 planner.recipes=many;
 assert(planner.experience(context,{catalog:planningCatalog(featureCatalog())}).length<many.length);
 assert.equal(planner.recipes.length,300,'Model context retrieval does not trim the stored recipe bank');
+const designedStorage=new Map(),designedPlanner=new Planner({catalog:()=>featureCatalog(),
+  storage:{getItem:k=>designedStorage.get(k),setItem:(k,v)=>designedStorage.set(k,v)},fetch:request});
+const designedCandidate={...candidate,project:validate({...project(),layers:[wired]}),design:{steps:[{action:'edit',reason:'Define the surface'}]}};
+designedPlanner.remember(designedCandidate,context);designedPlanner.feedback(-1);
+assert(designedPlanner.recipes[0].scene.layers[0].nodes.some(n=>n.type==='lens'),'Memory retains the executable designed graph');
+assert(designedPlanner.avoids(designedCandidate),'Avoid applies to the actual designed scene');
+const changedScene=clone(designedCandidate);
+changedScene.project.settings.camera.turn=30;
+assert(!designedPlanner.avoids(changedScene),'Different designs are not vetoed solely because they began from the same recipe');
+designedPlanner.remember(changedScene,context);designedPlanner.feedback(1);
+assert.equal(designedPlanner.recipes[0].rating,-1);
+assert.equal(designedPlanner.recipes[1].rating,1,'Feedback identifies the full scene, not just its seed recipe');
+assert(designedPlanner.experience(context,{}, {ratedOnly:true,design:true,budget:16000}).some(e=>e.scene));
 const cloud=new Planner({catalog:()=>featureCatalog(),storage:null,fetch:async(url)=>Response.json(url.endsWith('/tags')?
   {models:[{name:'disguised-local'}]}:{capabilities:['vision'],remote_host:'https://remote.invalid',remote_model:'cloud'})});
 await assert.rejects(cloud.connect(),/Install a local vision model/);

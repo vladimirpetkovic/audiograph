@@ -1,13 +1,13 @@
 # Audiograph AI bridge
 
-## Autopilot local planner
+## Autopilot local designer
 
 Autopilot's **Local AI → Connect** uses a locally installed Ollama vision model.
 This is separate from the diffusion bridge below. Install [Ollama](https://ollama.com/),
 then download a vision model, for example:
 
 ```bash
-ollama pull qwen2.5vl:3b
+ollama pull qwen3.5:35b
 ```
 
 Allow the Audiograph page's origin. For the Ollama macOS application:
@@ -25,24 +25,37 @@ OLLAMA_ORIGINS="https://vladimirpetkovic.github.io,http://127.0.0.1:8766" ollama
 
 Reload Audiograph, allow local-network access if the browser asks, and click
 **Connect** once. The planner discovers an installed local vision model; it does
-not download models or use Ollama cloud models. A specific installed model can
+not download models or use Ollama cloud models. Qwen 3.5 35B is recommended for
+machines with enough memory (about a 22 GB download); `qwen2.5vl:7b` is a lighter
+alternative. These are preferred over the earlier default 3B model when installed,
+while explicit model choices are preserved. A specific installed model can
 also be selected with `pro.autopilot.planner.connect('model:tag')`.
 
-Create and live Autopilot then plan automatically from the feature catalog,
-template references, recent subjects and saved preferences. Proposed recipes are
-validated, rendered offscreen at quiet/normal/peak audio, checked for rendering
-defects, and ranked by the vision model using three-frame preview strips. The
-current scene keeps playing during inference; a rejection or error keeps it.
-**Like** and **Avoid** provide optional recipe-level feedback for future model
-prompts; an exact avoided recipe cannot be selected again. No model weights are
-trained. Validated recipes and feedback persist
-in this browser's local storage. Preview images are sent only to loopback Ollama
-and are not stored. No audio files, microphone streams or project assets are sent.
+Create and live Autopilot start from a validated sketch, then let the model inspect
+and edit the actual scene graph. It can change renderer controls, materials,
+lights, camera and layer composition, add/remove nodes, wire typed connections,
+and construct supporting layers. These are executable edits, not descriptions.
+Feature inspection supplies detailed controls and cached, locally rendered examples
+where the feature has a standalone visual output. Hand-authored template renders
+provide visual references for craftsmanship, not a playlist.
+
+Edits are validated and rendered offscreen at quiet/normal/peak audio before the
+model can accept them. Each design has a bounded inference/render budget; invalid,
+unfinished or rejected work never replaces the playing scene. The current scene
+keeps playing during inference. Sine, Fractal and Cellular are unavailable to AI
+generation; retired Sine scenes migrate to Linear.
+
+**Like** and **Avoid** provide optional scene-level feedback. Accepted complete
+scene graphs and their design decisions persist in browser local storage; relevant
+liked/disliked graphs are retrieved for later design work. Exact avoided designs
+cannot be selected again. Existing recipe-level feedback remains supported.
+No model weights are trained. Preview images are sent only to loopback Ollama
+and are not stored. No raw audio files, microphone streams or media files are uploaded.
 Disconnect restores the rule-based generator.
 
 The planner never executes model-written code or shaders. Its feature choices,
 property ranges, effect budgets, graph validation and pixel rejection checks
-remain enforced by Audiograph. Vision ranking is subjective, not a guarantee of
+remain enforced by Audiograph. Visual judgment is subjective, not a guarantee of
 good taste. Inference latency and GPU contention depend on the local model and
 hardware. If connection fails, check Ollama, the installed model, origin settings
 and browser local-network permission; the error is shown in Autopilot.

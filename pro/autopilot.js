@@ -325,8 +325,8 @@ export function parse(text){
   // Other inputs.
   if(has(/\bcpu|computer load|my (computer|machine)|processor/)){it.data.push('computer');add('Input','computer activity');add('Driver','computer activity → deformation');}
   if(has(/mouse|cursor|pointer|follows? me/)){it.data.push('pointer');add('Input','mouse');add('Driver','pointer → rotation / position');}
-  const LIVE=[['iss',/\biss\b|space station|orbit/,'the ISS'],['space',/space weather|solar wind|aurora|geomagnetic|sun ?storm/,'space weather'],['ocean',/ocean|\bsea\b|swell|tide|surf/,'the ocean'],
-    ['weather',/weather|\bwind\b|rain|storm|temperature/,'the weather'],['quakes',/earthquake|quake|seismic|tectonic/,'earthquakes'],['wiki',/wikipedia|wiki edits|edits/,'Wikipedia edits']];
+  const LIVE=[['iss',/\biss\b|space station|\borbit\b/,'the ISS'],['space',/space weather|solar wind|\baurora\b|geomagnetic|sun ?storm/,'space weather'],['ocean',/\b(?:ocean|sea|swell|tide|surf)\b/,'the ocean'],
+    ['weather',/\b(?:weather|wind|rain|storm|temperature)\b/,'the weather'],['quakes',/earthquake|\bquake\b|seismic|tectonic/,'earthquakes'],['wiki',/wikipedia|wiki edits|\bedits\b/,'Wikipedia edits']];
   for(const [src,re,label] of LIVE)if(has(re)&&!it.live){it.live=src;add('Input','live data: '+label);add('Driver',label+' → colour + motion');}
   if(has(/webcam|camera|my face|see me|mirror me/)&&!it.visuals.length){it.visuals.push({mode:'simparticles',type:'gpuParticles',camera:true,colors:null});add('Visual','Camera');}
   if(has(/\bcpu|computer load|processor/)&&has(/\bdata\b/)){/* already handled */}
@@ -593,7 +593,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   if(it.react.includes('mids'))bind([sound,'mids'],shape('spin',{spin:.2,speed:1}),'speed',.4,1.3,400);
   if(it.data.includes('computer'))bind('computer',motion(),'amount',5,42,450);
   if(it.data.includes('pointer')){const t=effect('imageTransform');bind('pointer',t,'rotate',-16,16,120);const p=sources.get('pointer');if(p)bind([p[0],'y'],t,'y',-12,12,120);}
-  if(it.live){const [n]=source('live'),p=find('palette');if(free(p,'colors'))wire(n,'palette',p,'colors');bind('live',motion(),'amount',8,38,800);}
+  if(it.live){const [n]=source('live'),p=find('palette');if(!it.colors&&free(p,'colors'))wire(n,'palette',p,'colors');bind('live',motion(),'amount',8,38,800);}
   if(curate)curated();
   return g;
 }

@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {designScene,DesignKnowledge,featureExample} from '../pro/designer.js';
+import {node,validate,SCENE_DEFAULTS} from '../pro/graph.js';
+
+const make=(id,type,props={})=>({...node(type,0,0,props),id});
+const scene=validate({format:'audiograph-pro',version:21,settings:structuredClone(SCENE_DEFAULTS),layers:[{
+  id:'L',name:'Sculpture',visible:true,opacity:1,blend:'source-over',
+  nodes:[make('hero','waveform3d',{mode:'sphere',render:'normal'}),make('light','light'),make('out','output')],
+  edges:[{from:'hero',out:'shape',to:'light',input:'shape'},{from:'light',out:'shape',to:'out',input:'image'}]
+}]});
+const context={prompt:'sphere',energy:50,section:'groove'};
+const original={seed:42,project:scene,recipe:{hero:'sphere'},preview:'data:image/jpeg;base64,YmVmb3Jl',
+  quality:{accepted:true,score:80,reasons:[]}};
+const audition={rendered:[original],accepted:[original]};
+const calls=[],renders=[],responses=[];
+const planner={setStatus:()=>{},experience:()=>[],avoids:()=>false,chat:async(messages)=>{
+  calls.push(messages);return responses.shift();
+}};
+const render=async(project,options)=>{
+  renders.push({project,options});
+  return {...original,project,preview:'data:image/jpeg;base64,YWZ0ZXI='};
+};
+const options={render,valid:()=>true};
+responses.push({action:'edit',candidate:0,reason:'Give the surface a stronger key light',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:150}}]},
+{action:'accept',candidate:0,reason:'The new lighting defines the surface'});
+const designed=await designScene(planner,audition,context,options);
+assert.equal(designed.project.layers[0].nodes.find(n=>n.id==='light').props.key,150);
+assert.notEqual(scene.layers[0].nodes.find(n=>n.id==='light').props.key,150,'Designing cannot mutate the playing scene');
+assert.equal(renders.length,1);
+assert.equal(calls[1][1].images[0],'YWZ0ZXI=','The final judgment receives the actual edited render');
+assert.equal(designed.design.steps.length,2);
+assert.equal(designed.design.receipts.length,1);
+responses.push({action:'edit',candidate:0,reason:'Reduce the key light',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:80}}]},
+{action:'reject',reason:'The composition is still too flat'});
+assert.equal(await designScene(planner,audition,context,options),null,'An unsuccessful revision must not become the next scene');
+responses.push({action:'edit',candidate:0,reason:'Use a different shader',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{code:'bad'}}]},
+{action:'reject',reason:'Cannot achieve the intended design'});
+assert.equal(await designScene(planner,audition,context,options),null);
+assert(JSON.parse(calls.at(-1)[1].content).feedback.includes('not applied'));
+assert.equal(renders.length,2,'Invalid edits never reach the renderer');
+responses.push({action:'accept',candidate:0,reason:'Looks bright'});
+await assert.rejects(designScene(planner,audition,context,options),/render an edited scene/);
+const rejected={...original,quality:{accepted:false,score:10,reasons:['undersized']}};
+responses.push({action:'edit',candidate:0,reason:'Try stronger lighting',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'accept',candidate:0,reason:'Looks bright'},
+  {action:'reject',reason:'The subject is too small'});
+assert.equal(await designScene(planner,{rendered:[rejected],accepted:[]},context,
+  {...options,render:async project=>({...rejected,project})}),null);
+const controller=new AbortController();controller.abort();
+await assert.rejects(designScene(planner,audition,context,{...options,signal:controller.signal}),{name:'AbortError'});
+const knowledge=new DesignKnowledge();let examples=0;
+const referenceRender=async project=>{examples++;return {...original,project};};
+await knowledge.example('material',referenceRender,()=>true);
+await knowledge.example('material',referenceRender,()=>true);
+assert.equal(examples,1,'Visual tool examples are reused rather than rerendered on every request');
+const failedExample=async project=>({...original,project,quality:{accepted:false,reasons:['blank']}});
+assert.equal(await knowledge.example('waveform2d',failedExample,()=>true),null,'Blank examples cannot teach a misleading feature appearance');
+assert(await knowledge.example('waveform2d',referenceRender,()=>true),'A failed example is not cached as successful');
+responses.push({action:'inspect',types:['material'],reason:'Study the actual surface controls'},
+  {action:'edit',candidate:0,reason:'Refine the key light',
+    edits:[{op:'setNode',layer:'L',node:'light',props:{key:120}}]},
+  {action:'accept',candidate:0,reason:'The refined surface is readable'});
+await designScene(planner,audition,context,{...options,knowledge});
+const inspected=JSON.parse(calls.at(-1)[1].content);
+assert(inspected.tools.features.find(f=>f.type==='material').controls.roughness);
+assert(inspected.tools.features.find(f=>f.type==='waveform3d').controls.render.includes('normal'));
+assert.equal(calls.at(-1)[1].images.length,2,'Inspection includes the rendered feature example, not only its name');
+assert(featureExample('bloom').layers[0].nodes.some(n=>n.type==='bloom'));
+assert.equal(featureExample('shader'),null);
+console.log('Direct scene editing, rendered critique, rejection, cancellation and visual knowledge passed');
