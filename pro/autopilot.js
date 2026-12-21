@@ -479,7 +479,7 @@ function layerFor(it,v,i,{r,E,base,explore,count}){
 }
 
 // Add the same editable graph vocabulary to a generated look or the live Director's reusable slots.
-const FX_COST={cutter:2,cornerPin:1,effect:1,bloom:2,trails:2,blur:2,motionBlur:2,kaleido:2,grade:2,lens:2,liquidGlass:3,glitch:1.5,tunnel:2,warpTunnel:2,melt:2,fracture:2,feedback:1,mask:1,plainText:1,shader:1.5,strobe:.5,hue:.5,imageTransform:.5};
+export const FX_COST={cutter:2,cornerPin:1,effect:1,bloom:2,trails:2,blur:2,motionBlur:2,kaleido:2,grade:2,lens:2,liquidGlass:3,glitch:1.5,tunnel:2,warpTunnel:2,melt:2,fracture:2,feedback:1,mask:1,plainText:1,shader:1.5,strobe:.5,hue:.5,imageTransform:.5};
 // curate: {section, role} hands the look's treatment to the Curator (the live Autopilot): every node in rotation, within the section's budget.
 export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null,typed=false}={}){
   if(!primary&&!curate)return g;
@@ -538,7 +538,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
       for(const d of it.deformers){if(sim&&!['turbulence','jitter','disorder','flowField'].includes(d.type))continue;const v=VOCAB[d.type];if(v)place(d.type,v.props(r,e,c),v.drive?v.drive(r,e,c):[]);else place(d.type,d.props);}
       for(const f of it.forces)if(forceOK(f)){const v=VOCAB[f.type];place(f.type,v?v.props(r,e,c):f.props,v?.drive?v.drive(r,e,c):[]);}
     }
-    const picks=curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off,preview:curate.preview,preferred:curate.preferred});
+    const picks=curate.planned||curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off,preview:curate.preview,preferred:curate.preferred});
     curate.picks=[];for(const p of picks)if(place(p.type,p.props,p.drive))curate.picks.push(p.type);
   };
   if(!primary){curated();return g;}

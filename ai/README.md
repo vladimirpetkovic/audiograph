@@ -1,5 +1,54 @@
 # Audiograph AI bridge
 
+## Autopilot local planner
+
+Autopilot's **Local AI → Connect** uses a locally installed Ollama vision model.
+This is separate from the diffusion bridge below. Install [Ollama](https://ollama.com/),
+then download a vision model, for example:
+
+```bash
+ollama pull qwen2.5vl:3b
+```
+
+Allow the Audiograph page's origin. For the Ollama macOS application:
+
+```bash
+launchctl setenv OLLAMA_ORIGINS "https://vladimirpetkovic.github.io,http://127.0.0.1:8766"
+```
+
+Quit and reopen Ollama after changing its environment. With the CLI instead,
+quit the Ollama app first and run:
+
+```bash
+OLLAMA_ORIGINS="https://vladimirpetkovic.github.io,http://127.0.0.1:8766" ollama serve
+```
+
+Reload Audiograph, allow local-network access if the browser asks, and click
+**Connect** once. The planner discovers an installed local vision model; it does
+not download models or use Ollama cloud models. A specific installed model can
+also be selected with `pro.autopilot.planner.connect('model:tag')`.
+
+Create and live Autopilot then plan automatically from the feature catalog,
+template references, recent subjects and saved preferences. Proposed recipes are
+validated, rendered offscreen at quiet/normal/peak audio, checked for rendering
+defects, and ranked by the vision model using three-frame preview strips. The
+current scene keeps playing during inference; a rejection or error keeps it.
+**Like** and **Avoid** provide optional recipe-level feedback for future model
+prompts; an exact avoided recipe cannot be selected again. No model weights are
+trained. Validated recipes and feedback persist
+in this browser's local storage. Preview images are sent only to loopback Ollama
+and are not stored. No audio files, microphone streams or project assets are sent.
+Disconnect restores the rule-based generator.
+
+The planner never executes model-written code or shaders. Its feature choices,
+property ranges, effect budgets, graph validation and pixel rejection checks
+remain enforced by Audiograph. Vision ranking is subjective, not a guarantee of
+good taste. Inference latency and GPU contention depend on the local model and
+hardware. If connection fails, check Ollama, the installed model, origin settings
+and browser local-network permission; the error is shown in Autopilot.
+
+## Live diffusion
+
 A small local server that lets **Audiograph Pro** restyle its live output with a fast
 diffusion model in real time. The browser streams frames over a WebSocket; the bridge
 runs image-to-image (optionally guided by a Canny or depth ControlNet) and sends each

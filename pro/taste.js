@@ -140,13 +140,13 @@ export class Auditioner{
     return this.loading;
   }
   async select(candidates,options,valid){
-    const serial=++this.serial,worker=await this.ready(),receipts=[];let best=null;
+    const serial=++this.serial,worker=await this.ready(),receipts=[],accepted=[];let best=null;
     for(const c of candidates){
       if(serial!==this.serial||!valid())throw new DOMException('Audition cancelled','AbortError');
       let samples,timer,active=true;
       try{samples=await Promise.race([
         worker.render(copy(c.project),copy(options.audio),()=>active&&serial===this.serial&&valid(),
-          ms=>new Promise(resolve=>setTimeout(resolve,Math.max(24,ms))),c.fit3d),
+          ms=>new Promise(resolve=>setTimeout(resolve,Math.max(24,ms))),c.fit3d,!!options.capturePreview),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(new DOMException(
           `Candidate ${c.seed} exceeded the audition budget (${JSON.stringify(worker.status())})`,'TimeoutError')),20000);})
       ]);}
@@ -156,16 +156,16 @@ export class Auditioner{
         receipts.push({seed:c.seed,accepted:false,score:0,reasons:['render-error'],error:error.message,samples:[]});continue;
       }finally{active=false;clearTimeout(timer);}
       if(serial!==this.serial||!valid())throw new DOMException('Audition cancelled','AbortError');
-      if(!Array.isArray(samples)){if(samples.camera)c.project.settings.camera=copy(samples.camera);samples=samples.samples;}
+      if(!Array.isArray(samples)){if(samples.camera)c.project.settings.camera=copy(samples.camera);if(samples.preview)c.preview=samples.preview;samples=samples.samples;}
       const quality=assess(samples,options);
       const mode=c.st?.roles[0]?.layer.layout,hist=options.recent||[];
       const penalty=mode?(hist.slice(-4).includes(mode)?18:hist.slice(-2).some(m=>visualFamily(m)===visualFamily(mode))?8:0):0;
       quality.visualScore=quality.score;quality.score=+(quality.score-penalty).toFixed(2);quality.noveltyPenalty=penalty;
       receipts.push({seed:c.seed,...quality});
-      if(quality.accepted&&(!best||quality.score>best.quality.score))best={...c,quality};
+      if(quality.accepted){const candidate={...c,quality};accepted.push(candidate);if(!best||quality.score>best.quality.score)best=candidate;}
     }
     if(!best&&receipts.every(r=>r.error))throw Error(receipts.map(r=>r.error).join('; '));
-    return {best,receipts};
+    return {best,receipts,accepted};
   }
   dispose(){this.serial++;this.frame?.contentWindow?.__agAudition?.dispose();this.frame?.remove();this.frame=null;this.loading=null;}
 }

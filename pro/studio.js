@@ -36,6 +36,7 @@ import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {Auditioner,directLayer,canonicalGraph,slotGraph,measure,featureCatalog} from './taste.js';
+import {Planner,recipePicks,applyRecipe} from './planner.js';
 const AUDITION=new URLSearchParams(location.search).has('audition');
 import {WORDS as CURATOR_WORDS,clonerRig,recordUsage} from './curator.js';
 import {SCENES,SCENE_FILES} from './scenes.js?v=echo-v1';
@@ -5068,13 +5069,13 @@ function apMakeGraph(w,k,l,role,seed){
   // A Cloner look is rigged like the Cloned template (objects, light, sound effector, material); apWire builds the rig.
   const rig=cl?clonerRig({energy:apEnergy,seed,preview:true}):null;
   r.type=type;r.props=cl?{...defaults('cloner'),...rig.props,opts:{...defaults('cloner').opts,...rig.props.opts}}:
-    image?{...defaults(type),...autopilot.imageVisualProps(type,role===0?ap.prompt:'')}:{...defaults(type),mode:l.layout,look:lookDiff(w,l.params),...geoFromLook(l.params)};
+    image?{...defaults(type),...autopilot.imageVisualProps(type,role===0?(l.recipe&&ap.write?'':ap.prompt):'')}:{...defaults(type),mode:l.layout,look:lookDiff(w,l.params),...geoFromLook(l.params)};
   if(type==='gpuParticles'&&l.layout==='simparticles')r.props.space=
     autopilot.particleBrief(role===0?ap.prompt:'').mesh||/\b3d\b|three.dimensional|volumetric/i.test(ap.prompt)?'3d':'2d';
   const cs=apColorsOf(l.params);if(cs.length)Object.assign(part('p').props,apPalette(cs));
   const sym=l.params._symmetryMode;part('y').props.mode=['x','y','xy','r3','r4','r6','r8'].includes(sym)?sym:'none';
   Object.assign(part('s').props,{...spinProps(apSpin(l.spin)),speed:Math.max(.1,Math.min(5,+l.speed||1))});
-  const cur=apDecorate(g,k,role,rig,seed,l.taste?.features);
+  const cur=apDecorate(g,k,role,rig,seed,l.taste?.features,l.recipe);
   canonicalGraph(g,ids.r);g.visible=true;g.opacity=l.opacity/100;g.blend=role?'screen':'source-over';
   return {graph:g,rig,curated:cur.picks||[]};
 }
@@ -5089,10 +5090,10 @@ function apAssign(w,k,l,role,opacity=.001){
   apSlots[k]={role,layer:l,f0:engines.get(r.id)?.frames||0,wired,curated:prepared.curated,rig:prepared.rig};
   reconcile();
 }
-function apDecorate(g,k,role,rig,seed,preferred=[]){
+function apDecorate(g,k,role,rig,seed,preferred=[],recipe=null){
   const base=apSlotLayer(k),keep=new Map(g.nodes.map(n=>[n.id,n]));g.nodes=base.nodes.map(n=>keep.get(n.id)||n);g.edges=base.edges;
   const rr=g.nodes.find(n=>n.id===apIds(k).r);
-  const id=apIds(k),prompt=role===0?ap.prompt:'',
+  const id=apIds(k),prompt=role===0?(recipe&&ap.write?'':ap.prompt):'',
     emission=prompt||(!role&&gen.scene?.id==='surface'?'particles flow across the surface of a torus, no floor':'');
   if(autopilot.isImageVisual(rr.type))g.edges=[
     {from:id.a,out:'audio',to:id.r,input:'audio'},{from:id.r,out:'image',to:id.p,input:'shape'},{from:id.p,out:'shape',to:id.o,input:'image'}];
@@ -5109,7 +5110,8 @@ function apDecorate(g,k,role,rig,seed,preferred=[]){
     const link=g.edges.find(e=>e.from===rr.id&&e.out==='shape');let prev=rr;
     rig.chain.forEach(([type,props],i)=>{const n=add(type,props,40+i*60,-150);g.edges.push({from:prev.id,out:'shape',to:n.id,input:'shape'});prev=n;});
     if(link)link.from=prev.id;}
-  if(rr.type==='waveform3d'&&!/\b(wireframe|wire|lines|outline|points)\b/i.test(prompt)&&autopilot.rng(seed)()<.45){
+  if(rr.type==='waveform3d'&&!/\b(wireframe|wire|lines|outline|points)\b/i.test(prompt)&&
+    (recipe?.properties.render==='normal'||!recipe?.properties.render&&autopilot.rng(seed)()<.45)){
     rr.props.render='normal';let prev=rr;const link=g.edges.find(e=>e.from===rr.id&&e.out==='shape');
     for(const [type,props] of [['light',{key:125,ambient:100,shadow:30}],['material',{display:'solid',shading:'smooth',roughness:40,metallic:25,emission:0,surface:'palette',edges:'palette'}]]){
       const n={...node(type,rr.x+100,rr.y+180+g.nodes.length*8,props),id:`${id.r}-${type}${g.nodes.length}`};
@@ -5118,12 +5120,13 @@ function apDecorate(g,k,role,rig,seed,preferred=[]){
     if(link)link.from=prev.id;
   }
   // The Curator treats every layer of the stack: the base gets its motion, signature effect and finish, supports a quiet movement.
-  const cur={section:apSection,role,preview:true,preferred};
+  const cur={section:apSection,role,preview:true,preferred,
+    ...(recipe?{planned:recipePicks(recipe,{seed,energy:apEnergy,section:apSection})}:{})};
   autopilot.enhance(g,autopilot.parse(prompt),{seed,energy:apEnergy,match:ap.match,primary:role===0,curate:cur,typed:!ap.write});
   return cur;
 }
 function apWire(k,role){
-  const g=apLayer(k),cur=apDecorate(g,k,role,apSlots[k].rig,(Math.random()*1e9)|0);
+  const g=apLayer(k),cur=apDecorate(g,k,role,apSlots[k].rig,(Math.random()*1e9)|0,[],apSlots[k].layer?.recipe);
   apSlots[k].curated=cur.picks||[];
   reconcile();return role===0?ap.prompt:null;
 }
@@ -5202,9 +5205,12 @@ function apRoll(T){
 }
 let apCount=0;
 const apAuditioner=new Auditioner();
-let apSelecting=false,apSelectionSerial=0,apQuality=null;
+const apPlanner=new Planner({catalog:()=>featureCatalog(),onStatus:()=>queueMicrotask(apPlannerStatus)});
+let apSelecting=false,apSelectionSerial=0,apQuality=null,apPlanController=null;
 function apCancelSelection(){
   if(apSelecting)apQuality={...apQuality,status:'cancelled'};
+  apPlanController?.abort();apPlanController=null;
+  apPlanner.cancel();
   apSelectionSerial++;apSelecting=false;apAuditioner.dispose();
 }
 async function apSelect(w,kind,dur,rebuild){
@@ -5212,10 +5218,17 @@ async function apSelect(w,kind,dur,rebuild){
   const valid=()=>serial===apSelectionSerial&&state===home&&ap.prompt===prompt&&
     JSON.stringify([ap.layers,ap.match,ap.changes,ap.hold,ap.write])===settings;
   apSelecting=true;apQuality={status:'auditioning'};apStatus(true);
+  const controller=new AbortController();apPlanController=controller;
   try{
-    const cur=apIsSlots()?apActive():[],it=autopilot.parse(prompt),candidates=[],base=crypto.getRandomValues(new Uint32Array(1))[0];
+    const cur=apIsSlots()?apActive():[];let it=autopilot.parse(prompt);
+    const candidates=[],base=crypto.getRandomValues(new Uint32Array(1))[0];
     autopilot.assertGeneratable(it);
-    for(let i=0;i<3;i++){
+    const context={prompt:ap.write?'':prompt,energy:apEnergy,section:apSection,recent:gen.primaryHist.slice(),webgpu:!!navigator.gpu};
+    const recipes=await apPlanner.propose(context,controller.signal);
+    if(!valid())return;
+    if(recipes.length&&ap.write)it=autopilot.parse('');
+    for(let i=0;i<(recipes.length||3);i++){
+      const recipe=recipes[i];
       const seed=(base+i*2654435761)>>>0,g=gen.fork(seed);
       g.excludedLayouts=[...it.no].flatMap(word=>/particle|spark/.test(word)?['simparticles']:
         /fluid|liquid/.test(word)?['simfluid','simfluid3d']:/smoke|fog/.test(word)?['simsmoke']:
@@ -5223,10 +5236,19 @@ async function apSelect(w,kind,dur,rebuild){
       g.intentLayouts=(ap.write?it.visuals.slice(0,1):it.visuals).map(v=>v.mode);
       if(g.vb&&it.visuals.length){g.vb.layouts=g.intentLayouts.slice();g.vb.primary=g.intentLayouts[0];}
       if(it.layers||!ap.write&&it.visuals.length>1)g.layers=String(it.layers||it.visuals.length);
-      const st=g.stack(w,kind,rebuild?[]:cur.map(k=>clone(apSlots[k].layer)));
+      if(recipe){
+        if(!g.vb)g.setVibe(w,recipe.hero);g.match=100;g.intentLayouts=[recipe.hero,...(ap.write?[]:it.visuals.slice(1).map(v=>v.mode))];
+        g.vb.layouts=g.intentLayouts.slice();g.vb.primary=recipe.hero;
+        if(ap.layers==='auto'&&!it.layers&&(ap.write||it.visuals.length<=1))g.layers='1';
+      }
+      const st=g.stack(w,kind,rebuild||recipe?[]:cur.map(k=>clone(apSlots[k].layer)));
       for(const [role,r] of st.roles.entries()){
         const l=r.layer;
         if(r.fresh){
+          if(recipe&&role===0){
+            l.recipe=clone(recipe);l.params._postFx={enabled:false};
+            if(!it.colors||ap.write)Object.assign(l.params,recolorLook(l.params,recipe.palette));
+          }
           directLayer(l,{seed:seed+role,role,explicit:!!(it.lineShape||it.thick!==null||it.density!==null)});
           if(it.visuals[role]?.colors)Object.assign(l.params,recolorLook(l.params,it.visuals[role].colors));
           else if(it.colors)Object.assign(l.params,recolorLook(l.params,it.colors));
@@ -5235,6 +5257,10 @@ async function apSelect(w,kind,dur,rebuild){
           if(it.no.has('trails')&&l.params._postFx)l.params._postFx.pfxTrails=0;
           if([...it.no].some(x=>/spin|spinning|motion|rotation/.test(x)))l.spin=0;
           l.prepared=apMakeGraph(w,role,l,role,(seed+role)>>>0);
+          if(recipe&&role===0){
+            applyRecipe(l.prepared.graph,recipe,ap.write?'':prompt);
+            for(const f of recipe.features)if(!l.prepared.graph.nodes.some(n=>n.type===f.type))throw Error('The planned feature could not be wired within the scene budget: '+f.type);
+          }
         }
       }
       const layers=st.roles.map((r,role)=>{
@@ -5246,16 +5272,21 @@ async function apSelect(w,kind,dur,rebuild){
       st.roles.forEach((r,i)=>{if(r.fresh)r.layer.prepared.graph=clone(project.layers[i]);});
       const primary=project.layers[0].nodes.find(n=>n.id===apIds(0).r);
       const fit3d=st.roles[0].fresh&&['waveform3d','cloner'].includes(primary?.type)&&!/\b(tiny|small|distant|miniature)\b/i.test(prompt);
-      candidates.push({seed,g,st,project,fit3d});
+      candidates.push({seed,g,st,project,fit3d,recipe});
     }
-    const {best,receipts}=await apAuditioner.select(candidates,{prompt,recent:gen.primaryHist,background:candidates[0].project.settings.background,audio:{
+    const audition=await apAuditioner.select(candidates,{prompt,recent:gen.primaryHist,capturePreview:!!recipes.length,background:candidates[0].project.settings.background,audio:{
       freq:Array.from(A.freq),wave:Array.from(A.wave),bands:{...A.bands},live:A.live}},valid);
     if(!valid())return;
-    apQuality={status:best?'selected':'rejected',seed:best?.seed,score:best?.quality.score,receipts};
+    const best=recipes.length?await apPlanner.review(audition.accepted,context,controller.signal):audition.best;
+    if(!valid())return;
+    apQuality={status:best?'selected':'rejected',source:recipes.length?'local-ai':'rules',seed:best?.seed,score:best?.quality.score,receipts:audition.receipts,
+      ...(best?.review?{review:best.review,recipe:clone(best.recipe)}:{})};
     if(!best){ap.last='No candidate passed the visual checks; keeping the current scene';apStatus(true);return;}
+    if(recipes.length)apPlanner.remember(best,context);
     apSelecting=false;
     if(!apEnsure())return;
     Object.assign(gen,best.g);
+    if(recipes.length&&ap.write){ap.prompt=nameOf(best.recipe.hero)+', palette '+best.recipe.palette.join(' ');apVibeFor=null;apSave();apShowPrompt();}
     recordUsage(best.st.roles.filter(r=>r.fresh).flatMap(r=>r.layer.prepared.curated));
     if(best.fit3d)state.settings.camera=clone(best.project.settings.camera);
     if(it.background)state.settings.background=it.background;
@@ -5263,7 +5294,7 @@ async function apSelect(w,kind,dur,rebuild){
   }catch(error){
     if(error.name!=='AbortError'&&valid()){apAuditioner.dispose();apQuality={status:'error',error:error.message};message('Autopilot audition: '+error.message,true);console.error('Autopilot audition',error);}
   }finally{
-    if(serial===apSelectionSerial){apSelecting=false;apStatus(true);}
+    if(serial===apSelectionSerial){apSelecting=false;apPlanController=null;apPlanner.cancel();apStatus(true);}
   }
 }
 function apApplyStack(w,st,kind,dur){
@@ -5409,6 +5440,22 @@ function apStart(){
   if(ap.changes==='everything'&&!apActive().length)apCreate(ap.prompt);
 }
 function apStop(){apCancelSelection();apWant=null;ap.live=false;ap.hold=false;apPending=null;}
+async function apConnectPlanner(model){
+  apCancelSelection();
+  const controller=new AbortController();apPlanController=controller;
+  try{return await apPlanner.connect({model,signal:controller.signal});}
+  finally{if(apPlanController===controller)apPlanController=null;}
+}
+function apPlannerStatus(){
+  const button=document.querySelector('[data-property=apPlannerConnect]');
+  const s=apPlanner.status();
+  if(button){button.textContent=s.enabled?'Disconnect':'Connect';button.disabled=s.state==='connecting';}
+  const label=document.querySelector('[data-property=apPlannerStatus]');
+  if(label){label.textContent=s.error||({off:'Off',disconnected:'Reconnect on next scene',connecting:'Connecting…',ready:s.model,planning:'Planning…',reviewing:'Reviewing previews…'}[s.state]||s.state);label.title=s.error||s.model;}
+  for(const [key,rating] of [['apPlannerLike',1],['apPlannerDislike',-1]]){
+    const b=document.querySelector(`[data-property=${key}]`);if(b){b.disabled=!s.last;b.classList.toggle('active',s.last?.rating===rating);}
+  }
+}
 let randomBag=[],lastRecipe;
 function randomGraph(){
   return attempt(()=>{
@@ -5444,6 +5491,16 @@ function renderAutoPanel(){
   const mk=el('div','knob-grid');
   mk.append(ui.knob({label:'Prompt match',min:0,max:100,step:1,value:ap.match,def:85,unit:'%',property:'apMatch',onInput:v=>{ap.match=v;},onChange:v=>{ap.match=v;apSave();}}));
   d.append(mk);
+  const ai=section(apb,'Local AI'),aiRow=el('div','map-actions');
+  const connectAI=el('button','mbtn');connectAI.dataset.property='apPlannerConnect';
+  connectAI.title='Plan and review previews with a local Ollama vision model';
+  connectAI.onclick=async()=>{try{if(apPlanner.enabled){apCancelSelection();apPlanner.disable();}else await apConnectPlanner();}
+    catch(error){if(error.name!=='AbortError')message(error.message,true);}};
+  aiRow.append(connectAI);
+  for(const [label,key,rating] of [['Like','apPlannerLike',1],['Avoid','apPlannerDislike',-1]]){
+    const b=el('button','mbtn',label);b.dataset.property=key;b.onclick=()=>attempt(()=>apPlanner.feedback(rating));aiRow.append(b);
+  }
+  const aiStatus=el('div','ap-last');aiStatus.dataset.property='apPlannerStatus';ai.append(aiRow,aiStatus);apPlannerStatus();
   const live=section(apb,'Follow the music');
   const st=el('div','ap-status');st.id='apStatus';st.append(el('b'),Object.assign(el('div','ap-bar'),{innerHTML:'<i></i>'}),el('span'));live.append(st);
   live.append(ui.field('Changes',ui.chips({options:[['colors','Colours'],['mood','Mood'],['everything','Everything']],value:ap.changes,property:'apChanges',onChange:v=>{ap.changes=v;apSave();renderAutoPanel();}})));
@@ -5538,7 +5595,9 @@ window.pro={
   setSceneCamera:value=>editScene('camera',{...state.settings.camera,...value},'Updated scene camera'),
   stats:()=>({frame,paused,active,rigid:rigidWorld.stats(),blends:Object.fromEntries(state.layers.map(g=>[g.id,g.blend==="source-over"&&layerBlend.get(g.id)||g.blend])),mapRes:mapLoad.res,selected,errors:[...renderErrors],bands:{...A.bands},beat:A.beat,live:A.live,audio:{state:audio.context?.state||null,monitor:audio.monitor?.gain.value??null,input:audio.source?"file":audio.live?.kind||null},engines:Object.fromEntries([...engines].map(([id,e])=>[id,e.stats()]))}),
   mapMode:on=>{setMapMode(on);return mapMode;},workspace:w=>{if(w)setWorkspace(w);return workspace;},
-  dissolve:on=>{dissolveOn=!!on;if(!on)fade=null;return dissolveOn;},autopilot:{catalog:type=>featureCatalog(type),examples:autopilot.EXAMPLES,write:o=>autopilot.write(o),parse:t=>autopilot.parse(t),read:t=>{const w=apWin();return w?vibeText(readVibe(w,t)):null;},create:t=>apCreate(t),
+  dissolve:on=>{dissolveOn=!!on;if(!on)fade=null;return dissolveOn;},autopilot:{catalog:type=>featureCatalog(type),
+    planner:{connect:model=>apConnectPlanner(model),disconnect:()=>{apCancelSelection();apPlanner.disable();return apPlanner.status();},
+      status:()=>apPlanner.status(),feedback:rating=>apPlanner.feedback(rating)},examples:autopilot.EXAMPLES,write:o=>autopilot.write(o),parse:t=>autopilot.parse(t),read:t=>{const w=apWin();return w?vibeText(readVibe(w,t)):null;},create:t=>apCreate(t),
     change:(k,dur)=>apChange(k||'phrase',dur,ap.changes,true),scene:(id,k='groove')=>{gen.force=id;return apChange(k,1,'everything',true,true);},scenes:()=>AP_SCENES.map(x=>x.id),start:()=>apStart(),stop:()=>apStop(),
     settings:o=>{const {live,...rest}=o||{};if(Object.keys(rest).length)apCancelSelection();Object.assign(ap,rest);if(live===true&&!ap.live)apStart();else if(live===false)apStop();apSave();if(workspace==='auto')renderAutoPanel();return {prompt:ap.prompt,changes:ap.changes,layers:ap.layers,every:ap.every,match:ap.match,trigger:ap.trigger,level:ap.level,gap:ap.gap,live:ap.live,hold:ap.hold,write:ap.write};},
     status:()=>({section:pilot.section,level:pilot.level,since:pilot.since,changes:apCount,tweens:apTweens.size,last:ap.last,live:ap.live,prompt:ap.prompt,fading:!!apTrans,warming:apBusy(),auditioning:apSelecting,quality:clone(apQuality),slots:apSlots.map((s,k)=>({role:s.role,layout:s.layer?.layout||null,opacity:apLayer(k)?.opacity??null}))})},cameraImport:parseCamera,mapping3d:map3d,mapping:()=>clone(curMap()),selectSurface:id=>{mapSel=id;mapPt=-1;renderMapPanel();renderOverlay();},
@@ -5556,10 +5615,11 @@ if(!AUDITION)requestAnimationFrame(loop);
 if(AUDITION){
   let disposed=false,stage='idle',sampleStep=0;
   const cv=document.createElement('canvas');cv.width=160;cv.height=90;const ctx=cv.getContext('2d',{willReadFrequently:true});
+  const strip=document.createElement('canvas');strip.width=960;strip.height=180;const stripCtx=strip.getContext('2d');
   const release=()=>{for(const e of engines.values())e.dispose();engines.clear();nodeState.clear();fxSlots.clear();
     pruneScenes(new Set());pruneSceneLighting(new Set());dropShaderState(new Set());releaseShaders();};
   window.__agAudition={
-    async render(project,input,valid,yieldFrame,fit3d=false){
+    async render(project,input,valid,yieldFrame,fit3d=false,capturePreview=false){
       if(disposed)throw new DOMException('Audition renderer disposed','AbortError');
       stage='preparing';sampleStep=0;
       release();
@@ -5603,17 +5663,19 @@ if(AUDITION){
         }
         if(fitted&&step>=firstSample&&(step-firstSample)%sampleGap===0){
           if(renderErrors.length)throw Error('Candidate render: '+renderErrors.join(', '));
-          ctx.drawImage(preview,0,0,160,90);samples.push(measure(ctx.getImageData(0,0,160,90).data,160,90,project.settings.background));
+          ctx.drawImage(preview,0,0,160,90);
+          if(capturePreview)stripCtx.drawImage(preview,samples.length*320,0,320,180);
+          samples.push(measure(ctx.getImageData(0,0,160,90).data,160,90,project.settings.background));
         }
         // The visible controller schedules frames; browsers throttle timers in an offscreen iframe.
         await yieldFrame(sim?16:8);
       }
       if(samples.length!==3)throw Error('Generated 3D geometry did not become ready for framing');
-      return {samples,camera:fit3d?clone(state.settings.camera):null};
+      return {samples,camera:fit3d?clone(state.settings.camera):null,...(capturePreview?{preview:strip.toDataURL('image/jpeg',.8)}:{})};
       }finally{stage='idle';release();}
     },
     status:()=>({stage,step:sampleStep,engines:[...engines.values()].map(e=>({id:e.id,status:e.status}))}),
-    dispose(){disposed=true;release();stopAudio();stopLive();cv.width=cv.height=1;}
+    dispose(){disposed=true;release();stopAudio();stopLive();cv.width=cv.height=strip.width=strip.height=1;}
   };
 }
 // ---------- splash ----------

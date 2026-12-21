@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import {Planner,validateRecipe,recipePicks,applyRecipe,planningCatalog,supportsFeature} from '../pro/planner.js';
+import {featureCatalog} from '../pro/taste.js';
+import {build,parse,enhance} from '../pro/autopilot.js';
+import {project,validate,node,MODES} from '../pro/graph.js';
+import {VOCAB} from '../pro/curator.js';
+
+const context={prompt:'sphere',energy:50,section:'groove',webgpu:true,recent:[]};
+const recipe={name:'Brushed orbit',hero:'sphere',palette:['#082038','#16a6b0','#ecc56d'],
+  properties:{render:'normal',thick:1.5},features:[{type:'lens',props:{vignette:40}}]};
+const clone=x=>structuredClone(x);
+const bad=change=>assert.throws(()=>validateRecipe({...clone(recipe),...change},context));
+bad({hero:'fractal'});bad({hero:'cellular'});bad({hero:'torus'});bad({properties:{thick:999}});
+bad({properties:{look:{_postFx:{pfxBloom:999}}}});bad({properties:{lineShape:'invented'}});
+bad({features:[{type:'shader',props:{code:'anything'}}]});
+bad({features:[{type:'wind',props:{}}]});bad({features:[{type:'lens',props:{vignette:999}}]});
+bad({features:[{type:'lens',props:{}},{type:'lens',props:{}}]});
+bad({features:[{type:'tunnel',props:{}}]});
+bad({features:[{type:'lens',props:{}},{type:'grade',props:{}},{type:'bloom',props:{}}]});
+bad({palette:['javascript:bad','#ffffff']});
+assert.throws(()=>validateRecipe(recipe,{...context,prompt:'sphere, no lens'}),/excluded effect/);
+assert.throws(()=>validateRecipe({...recipe,hero:'simfluid',properties:{},features:[]},{...context,prompt:'',webgpu:false}),/WebGPU/);
+assert(!supportsFeature('wave','oscilloscope'));
+assert(supportsFeature('fieldEffector','simcloner'));
+const catalog=planningCatalog(featureCatalog());
+assert(catalog.heroes.some(h=>h.id==='techLines')&&catalog.features.some(f=>f.type==='cutter'));
+assert(!catalog.heroes.some(h=>['fractal','cellular','custom','model'].includes(h.id)));
+assert.throws(()=>validateRecipe(recipe,{...context,prompt:'',recent:['sphere']}),/last three/);
+for(const feature of catalog.features){
+  const hero=catalog.heroes.find(h=>h.features.includes(feature.type)).id,v=VOCAB[feature.type];
+  const energy=Math.max(v.E[0],Math.min(v.E[1],50));
+  const r=validateRecipe({...recipe,hero,properties:{},features:[{type:feature.type,props:{}}]},
+    {prompt:'',energy,section:'drop'});
+  const type=hero==='simcloner'?'cloner':Object.entries(MODES).find(([,modes])=>modes.some(([mode])=>mode===hero))?.[0]||hero;
+  const audio=node('audioIn'),visual=node(type,200,0,type==='cloner'?{}:{mode:hero}),output=node('output',600,0);
+  const g={id:'feature-'+feature.type,name:feature.type,visible:true,opacity:1,blend:'source-over',nodes:[audio,visual,output],
+    edges:[{from:audio.id,out:'audio',to:visual.id,input:'audio'},
+      {from:visual.id,out:type===hero?'image':'shape',to:output.id,input:'image'}]};
+  enhance(g,parse(''),{energy,seed:3,curate:{section:'drop',preview:true,planned:recipePicks(r,{seed:3,energy,section:'drop'})}});
+  assert(g.nodes.some(n=>n.type===feature.type),feature.type+' should be wired');
+  validate({...project(),layers:[g]});
+}
+
+const valid=validateRecipe(recipe,context);
+const picks=recipePicks(valid,{seed:123,energy:50,section:'groove'});
+assert.deepEqual(picks,recipePicks(valid,{seed:123,energy:50,section:'groove'}));
+assert.equal(picks[0].props.vignette,40);
+// Use a normal generated graph to verify planned features use the existing typed wiring path.
+const wired=build(parse('sphere'),{seed:4,match:100})[0],curate={section:'groove',preview:true,planned:picks};
+enhance(wired,parse('sphere'),{seed:123,energy:50,match:100,curate});
+assert.equal(wired.nodes.find(n=>n.type==='lens').props.vignette,40);
+validate({...project(),layers:[wired]});
+const simple={nodes:[{id:'ap-r0',props:{thick:2}}]};
+applyRecipe(simple,valid);assert.equal(simple.nodes[0].props.thick,1.5);
+applyRecipe(simple,{...valid,properties:{thick:3}},'thin sphere');
+assert.equal(simple.nodes[0].props.thick,1.5,'Model properties do not overwrite explicit line styling');
+
+const store=new Map(),storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},requests=[],responses=[];
+const request=async(url,options)=>{
+  assert(url.startsWith('http://127.0.0.1:11434/'));
+  assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
+  const body=options.body?JSON.parse(options.body):null;requests.push({url,body,options});
+  if(url.endsWith('/tags'))return Response.json({models:[{name:'cloud:cloud'},{name:'text:small'},{name:'vision:small'}]});
+  if(url.endsWith('/show'))return Response.json({capabilities:body.model==='text:small'?['completion']:['completion','vision']});
+  const value=responses.shift();
+  if(value instanceof Error)throw value;
+  return Response.json({message:{content:typeof value==='string'?value:JSON.stringify(value)}});
+};
+const planner=new Planner({catalog:()=>featureCatalog(),storage,fetch:request});
+assert.deepEqual(await planner.propose(context),[]);assert.equal(requests.length,0,'Disabled planner makes no network requests');
+await planner.connect();assert.equal(planner.status().model,'vision:small');
+assert(!requests.some(r=>r.body?.model==='cloud:cloud'));
+responses.push({recipes:[{...recipe,hero:'fractal'}]},{recipes:[recipe]});
+assert.deepEqual(await planner.propose(context),[valid],'A rejected model plan gets one explicit repair attempt');
+assert(requests.at(-1).body.messages.at(-1).content.includes('Validation failed'));
+const preview='data:image/jpeg;base64,YWJj',candidate={recipe:valid,preview,quality:{accepted:true,score:80,samples:[]}};
+responses.push({winner:0,reason:'Readable silhouette, restrained highlights'});
+const winner=await planner.review([candidate],context);
+assert.equal(requests.at(-1).body.messages[1].images[0],'YWJj');
+assert(!JSON.stringify(requests.at(-1).body).includes('audioFile'));
+planner.remember(winner,context);planner.feedback(-1);
+const realStorage=planner.storage;
+planner.storage={setItem:()=>{throw Error('Quota exceeded');}};
+assert.throws(()=>planner.feedback(1),/Cannot save/);
+assert.equal(planner.recipes[0].rating,-1,'Failed persistence must not change a saved preference');
+planner.storage=realStorage;
+const restored=new Planner({catalog:()=>featureCatalog(),storage,fetch:request});
+assert.equal(restored.recipes[0].rating,-1);
+assert(!store.values().next().value.includes(preview),'Preview images are never persisted');
+responses.push({recipes:[{...recipe,name:'Renamed disliked recipe'}]},{recipes:[recipe]});
+await assert.rejects(restored.propose(context),/marked Avoid/);
+assert(JSON.parse(requests.at(-1).body.messages[1].content).experience.some(r=>r.rating===-1));
+responses.push({winner:null,reason:'All candidates are cluttered'});
+assert.equal(await planner.review([candidate],context),null);
+responses.push({winner:99,reason:'wrong index'});
+await assert.rejects(planner.review([candidate],context),/invalid candidate/);
+responses.push('not JSON');
+await assert.rejects(planner.propose(context),/invalid JSON/);
+assert.equal(planner.status().state,'error');
+const aborter=new AbortController();aborter.abort();
+responses.push({recipes:[recipe]});
+await assert.rejects(planner.propose(context,aborter.signal),{name:'AbortError'});
+planner.disable();assert.equal(planner.status().enabled,false);
+const many=Array.from({length:300},(_,i)=>({recipe:{...recipe,name:'Recipe '+i},rating:i%2?1:0,reason:'x'.repeat(100)}));
+planner.recipes=many;
+assert(planner.experience(context,{catalog:planningCatalog(featureCatalog())}).length<many.length);
+assert.equal(planner.recipes.length,300,'Model context retrieval does not trim the stored recipe bank');
+const cloud=new Planner({catalog:()=>featureCatalog(),storage:null,fetch:async(url)=>Response.json(url.endsWith('/tags')?
+  {models:[{name:'disguised-local'}]}:{capabilities:['vision'],remote_host:'https://remote.invalid',remote_model:'cloud'})});
+await assert.rejects(cloud.connect(),/Install a local vision model/);
+assert.equal(cloud.status().enabled,false);
+console.log('Local planner validation, typed wiring, review, persistence, feedback, cancellation and local-only checks passed');
