@@ -26,6 +26,8 @@ const catalog=planningCatalog(featureCatalog());
 assert(catalog.heroes.some(h=>h.id==='techLines')&&catalog.features.some(f=>f.type==='cutter'));
 assert(!catalog.heroes.some(h=>['fractal','cellular','custom','model'].includes(h.id)));
 assert.throws(()=>validateRecipe(recipe,{...context,prompt:'',recent:['sphere']}),/last three/);
+assert.throws(()=>validateRecipe(recipe,{...context,prompt:'',rejectedHeroes:['sphere']}),/rejected concepts/);
+assert.doesNotThrow(()=>validateRecipe(recipe,{...context,rejectedHeroes:['sphere']}),'A temporary automatic cooldown must not override an explicit subject');
 const modelSuggestions={...clone(recipe),properties:{outlineOpacity:100},
   features:[{type:'wave',props:{amount:25}},{type:'bulge',props:{amount:15}}]};
 const compiled=compileRecipe(modelSuggestions,context);

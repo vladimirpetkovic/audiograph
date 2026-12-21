@@ -5234,6 +5234,7 @@ function apDesignCandidate(source,project){
   return {...source,st,project:validate(project),fit3d:false};
 }
 let apSelecting=false,apSelectionSerial=0,apQuality=null,apPlanController=null;
+const apFailedConcepts=[];
 function apCancelSelection(){
   if(apSelecting)apQuality={...apQuality,status:'cancelled'};
   apPlanController?.abort();apPlanController=null;
@@ -5246,13 +5247,16 @@ async function apSelect(w,kind,dur,rebuild){
     JSON.stringify([ap.layers,ap.match,ap.changes,ap.hold,ap.write])===settings;
   apSelecting=true;apQuality={status:'auditioning'};apStatus(true);
   const controller=new AbortController();apPlanController=controller;
+  const failure=ap.write||!prompt.trim()?[]:null;
+  const rejectedHeroes=apFailedConcepts.flat();let recipes=[];
+  if(failure){apFailedConcepts.push(failure);if(apFailedConcepts.length>3)apFailedConcepts.shift();}
   try{
     const cur=apIsSlots()?apActive():[];let it=autopilot.parse(prompt);
     const candidates=[],base=crypto.getRandomValues(new Uint32Array(1))[0];
     autopilot.assertGeneratable(it);
     const context={prompt:ap.write?'':prompt,energy:apEnergy,section:apSection,recent:gen.primaryHist.slice(),webgpu:!!navigator.gpu,
-      layers:ap.layers,maxLayers:3,audio:{bands:{...A.bands},live:A.live}};
-    const recipes=await apPlanner.propose(context,controller.signal);
+      rejectedHeroes:failure?rejectedHeroes:[],layers:ap.layers,maxLayers:3,audio:{bands:{...A.bands},live:A.live}};
+    recipes=await apPlanner.propose(context,controller.signal);
     if(!valid())return;
     if(recipes.length&&ap.write)it=autopilot.parse('');
     for(let i=0;i<3;i++){
@@ -5324,7 +5328,7 @@ async function apSelect(w,kind,dur,rebuild){
       ...(recipes.length?{adjustments:clone(apPlanner.adjustments),planRejections:apPlanner.rejections.slice()}:{}),
       ...(recipes.length&&apPlanner.designReport?{design:clone(apPlanner.designReport)}:{}),
       ...(best?.review?{review:best.review,recipe:clone(best.recipe)}:{})};
-    if(!best){ap.last='No candidate passed the visual checks; keeping the current scene';apStatus(true);return;}
+    if(!best){failure?.push(...recipes.map(r=>r.hero));ap.last='No candidate passed the visual checks; keeping the current scene';apStatus(true);return;}
     if(recipes.length)apPlanner.remember(best,context);
     apSelecting=false;
     if(!apEnsure())return;
@@ -5336,7 +5340,7 @@ async function apSelect(w,kind,dur,rebuild){
     if(it.background)state.settings.background=it.background;
     apApplyStack(w,best.st,kind,dur);
   }catch(error){
-    if(error.name!=='AbortError'&&valid()){apAuditioner.dispose();apQuality={status:'error',error:error.message};message('Autopilot audition: '+error.message,true);console.error('Autopilot audition',error);}
+    if(error.name!=='AbortError'&&valid()){failure?.push(...recipes.map(r=>r.hero));apAuditioner.dispose();apQuality={status:'error',error:error.message};message('Autopilot audition: '+error.message,true);console.error('Autopilot audition',error);}
   }finally{
     if(serial===apSelectionSerial){apSelecting=false;apPlanController=null;apPlanner.cancel();apStatus(true);}
   }
@@ -5429,7 +5433,7 @@ function apEnrich(ks){
 }
 // A written prompt types itself into the box.
 function apShowPrompt(){const ta=document.querySelector('[data-property=apPrompt]');if(!ta||workspace!=='auto')return;const t=ap.prompt;let k=0;clearInterval(ta._type);
-  ta._type=setInterval(()=>{k=Math.min(t.length,k+2);ta.value=t.slice(0,k);if(k>=t.length){clearInterval(ta._type);ta._showRead?.();}},18);}
+  ta._type=setInterval(()=>{k=Math.min(t.length,k+2);ta.value=t.slice(0,k);if(k>=t.length)clearInterval(ta._type);},18);}
 const apKind=()=>({waiting:'groove',drop:'phrase'})[pilot.section]||pilot.section;
 // Describe → a new Everything stack now (whether Autopilot runs or not).
 function apCreate(prompt=ap.prompt){
@@ -5524,14 +5528,12 @@ function renderAutoPanel(){
   top.append(ui.field('Write',ui.toggle({value:ap.write,labels:['On','Off'],property:'apWrite',onChange:v=>{ap.write=v;apSave();if(v){if(!ap.live)apStart();apChange('phrase',4,ap.changes,true);}renderAutoPanel();}})));
   const d=section(apb,'Describe');
   const ta=el('textarea','ap-prompt');ta.dataset.property='apPrompt';ta.placeholder='Try “blue Lorenz attractor” or “gold particles flow across the surface of a torus”';ta.value=ap.prompt;ta.spellcheck=false;
-  const read=el('div','ap-read');read.dataset.property='apRead';
-  const showRead=()=>{const w=apWin(),wires=ta.value.trim()?autopilot.parse(ta.value).read.filter(x=>['Driver','Mask','Emission'].includes(x.kind)).map(x=>x.kind+': '+x.text):[];read.textContent=!ta.value.trim()?'Empty: Autopilot roams freely.':[w?vibeText(readVibe(w,ta.value)):'',...wires].filter(Boolean).join(' · ');};
   // Typing steers the next looks; after a pause (or Enter) the current look changes to match. Typing takes over from Write.
   const build=()=>{clearTimeout(apTyping);apTyping=0;apCreate(ta.value);};
   ta.oninput=()=>{ap.prompt=ta.value;apVibeFor=null;if(ap.write){ap.write=false;root.querySelector('[data-property=apWrite]')?.setValue(false);}
-    apSave();showRead();clearTimeout(apTyping);apTyping=setTimeout(build,1200);};
+    apSave();clearTimeout(apTyping);apTyping=setTimeout(build,1200);};
   ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();build();}};
-  ta._showRead=showRead;showRead();d.append(ta,read);
+  d.append(ta);
   const mk=el('div','knob-grid');
   mk.append(ui.knob({label:'Prompt match',min:0,max:100,step:1,value:ap.match,def:85,unit:'%',property:'apMatch',onInput:v=>{ap.match=v;},onChange:v=>{ap.match=v;apSave();}}));
   d.append(mk);

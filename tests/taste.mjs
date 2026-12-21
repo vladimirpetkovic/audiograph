@@ -26,6 +26,20 @@ assert.equal(next.roles.filter(r=>r.fresh).length,1,'A phrase evolves one role i
 assert.equal(next.roles[0].fresh,false);
 const constrained=gen.fork(57);constrained.excludedLayouts=['spiral'];constrained.vb={primary:'spiral',layouts:['spiral'],shapes:[],kw:{},hit:{}};
 assert.notEqual(constrained.spec(fake,'groove',false).layout,'spiral');
+for(const primary of ['circle','concentric','spiral','phyllotaxis','sphere','linear']){
+  const trio=gen.fork(57);trio.layers='3';trio.match=100;trio.intentLayouts=[primary];
+  trio.vb={primary,layouts:[primary],shapes:[],kw:{},hit:{}};
+  const roles=trio.stack(fake,'groove',[]).roles;
+  assert.equal(roles.length,3);
+  assert.equal(new Set(roles.map(r=>r.layer.layout)).size,3,'Supporting visuals cannot repeat the hero or one another');
+  assert(roles.slice(1).every(r=>visualFamily(r.layer.layout)!==visualFamily(primary)&&visualFamily(r.layer.layout)!=='math'),
+    'Supporting visuals use compatible different families instead of exhausting the three old fallback choices');
+}
+const excludedTrio=gen.fork(57);excludedTrio.layers='3';excludedTrio.match=100;excludedTrio.intentLayouts=['circle'];
+excludedTrio.vb={primary:'circle',layouts:['circle'],shapes:[],kw:{},hit:{}};
+excludedTrio.excludedLayouts=['scatter','phyllotaxis','sphere'];
+assert(excludedTrio.stack(fake,'groove',[]).roles.every(r=>!excludedTrio.excludedLayouts.includes(r.layer.layout)),
+  'The expanded fallback still honors explicitly excluded supporting visuals');
 for(const text of ['fractal tree','cellular automaton','sine waves']){
   assert.throws(()=>build(parse(text)),/excluded from generation/);
 }

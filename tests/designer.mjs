@@ -71,4 +71,32 @@ assert(inspected.tools.features.find(f=>f.type==='waveform3d').controls.render.i
 assert.equal(calls.at(-1)[1].images.length,2,'Inspection includes the rendered feature example, not only its name');
 assert(featureExample('bloom').layers[0].nodes.some(n=>n.type==='bloom'));
 assert.equal(featureExample('shader'),null);
+const layered=structuredClone(scene),base=layered.layers[0];
+base.nodes.push(make('lens','lens'),make('grade','grade'));
+base.edges=base.edges.filter(e=>e.to!=='out');
+base.edges.push({from:'light',out:'shape',to:'lens',input:'image'},
+  {from:'lens',out:'image',to:'grade',input:'image'},{from:'grade',out:'image',to:'out',input:'image'});
+for(const id of ['B','C']){
+  const layer=structuredClone(base);layer.id=id;
+  for(const n of layer.nodes)n.id=id+'-'+n.id;
+  for(const e of layer.edges){e.from=id+'-'+e.from;e.to=id+'-'+e.to;}
+  layered.layers.push(layer);
+}
+const multi={...original,project:layered};
+responses.push({action:'edit',candidate:0,reason:'Balance the key light across the stack',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'accept',candidate:0,reason:'All three layers remain readable'});
+assert(await designScene(planner,{rendered:[multi],accepted:[multi]},{...context,layers:'3'},options),
+  'Three layers within their individual image-effect budgets must not be rejected by summing their effects');
+const over=structuredClone(layered),heavy=over.layers[0];
+heavy.nodes.push(make('bloom','bloom'));
+heavy.edges.find(e=>e.to==='out').to='bloom';
+heavy.edges.push({from:'bloom',out:'image',to:'out',input:'image'});
+const expensive={...original,project:over},before=renders.length;
+responses.push({action:'edit',candidate:0,reason:'Balance the key light',
+  edits:[{op:'setNode',layer:'L',node:'light',props:{key:130}}]},
+  {action:'reject',reason:'Reduce image effects before refining'});
+assert.equal(await designScene(planner,{rendered:[expensive],accepted:[expensive]},context,options),null);
+assert(JSON.parse(calls.at(-1)[1].content).feedback.includes('image-effect budget'));
+assert.equal(renders.length,before,'An over-budget layer still cannot reach the renderer');
 console.log('Direct scene editing, rendered critique, rejection, cancellation and visual knowledge passed');

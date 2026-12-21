@@ -382,7 +382,10 @@ export class Generator{
     for(let k=0;k<8;k++){c=this.spec(w,kind,true);if(!used.includes(c.layout)&&(i===0||c.layout!=='growth')&&!(gpu(c.layout)&&used.some(gpu)))break;}
     if(supported.has(this.intentLayouts?.[i]))c.layout=this.intentLayouts[i];
     if(i>0&&!this.intentLayouts?.[i]&&(used.includes(c.layout)||isImageVisual(c.layout)||visualFamily(c.layout)===visualFamily(base.layout))){
-      const accents=['scatter','circle','phyllotaxis'].filter(m=>!used.includes(m)&&!this.excludedLayouts?.includes(m)&&visualFamily(m)!==visualFamily(base.layout));
+      const pool=[...new Set([...(this.scene?.accent||[]),'scatter','circle','phyllotaxis','linear','sphere',
+        ...SCENES.flatMap(scene=>[...scene.base,...(scene.accent||[])])])];
+      const accents=pool.filter(m=>supported.has(m)&&!used.includes(m)&&!this.excludedLayouts?.includes(m)&&
+        !gpu(m)&&!isImageVisual(m)&&m!=='growth'&&visualFamily(m)!=='math'&&visualFamily(m)!==visualFamily(base.layout));
       if(!accents.length)throw Error('No compatible supporting visual remains');
       c.layout=this.any(accents);
     }

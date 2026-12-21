@@ -8,6 +8,7 @@ const copy=x=>structuredClone(x),object=x=>x!==null&&typeof x==='object'&&!Array
 const SIMS=['simparticles','simfluid','simsmoke'];
 const EXCLUDED=new Set(['shader','jitter','disorder','strobe','glitch']);
 const BUDGET={calm:2.2,groove:3,build:3.4,drop:4.2};
+const recentHeroes=({recent=[],rejectedHeroes=[]}={})=>new Set([...recent.slice(-3),...rejectedHeroes]);
 const HEROES=[...Object.values(MODES).flatMap(ms=>ms.map(([m])=>m)),...IMAGE_VISUALS.map(([,m])=>m),'simcloner']
   .filter(m=>!BLOCKED_MODES.includes(m)&&!['custom','model','text3d','simsand','simfluid3d'].includes(m));
 const HERO_PROPS={
@@ -79,10 +80,10 @@ export function planningCatalog(catalog){
     references:catalog.references,recipes:catalog.recipes};
 }
 function scopedCatalog(catalog,context){
-  const it=parse(context.prompt),requested=it.visuals[0]?.mode;
+  const it=parse(context.prompt),requested=it.visuals[0]?.mode,avoid=recentHeroes(context);
   const heroes=catalog.heroes.filter(h=>(!requested||h.id===requested)&&
     (context.webgpu||!SIMS.includes(h.id)&&h.id!=='simcloner')&&
-    (context.prompt||!context.recent?.slice(-3).includes(h.id)));
+    (context.prompt||!avoid.has(h.id)));
   const named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
   const features=catalog.features.filter(f=>heroes.some(h=>h.features.includes(f.type))&&
     context.energy>=VOCAB[f.type].E[0]-8&&context.energy<=VOCAB[f.type].E[1]+8);
@@ -104,12 +105,12 @@ const recipeSchema=required({name:{type:'string',minLength:1,maxLength:80},hero:
   features:{type:'array',items:featureSchema}});
 const PLAN_SCHEMA=required({recipes:{type:'array',minItems:1,maxItems:3,items:recipeSchema}});
 function planSchema(context){
-  const it=parse(context.prompt),named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
+  const it=parse(context.prompt),avoid=recentHeroes(context),named=new Set([...Object.keys(it.fx),...it.deformers.map(f=>f.type),...it.forces.map(f=>f.type)]);
   const defs=Object.fromEntries(featureSchema.oneOf.map(s=>[s.properties.type.const,named.has(s.properties.type.const)?s:
     {...s,properties:{...s.properties,props:shape({})}}]));
   const heroes=HEROES.filter(hero=>(!it.visuals.length||it.visuals[0].mode===hero)&&
     (context.webgpu||!SIMS.includes(hero)&&hero!=='simcloner')&&
-    (context.prompt||!context.recent?.slice(-3).includes(hero)));
+    (context.prompt||!avoid.has(hero)));
   const schemas=heroes.map(hero=>{
     const waveform=Object.values(MODES).some(ms=>ms.some(([m])=>m===hero))&&!SIMS.includes(hero);
     const props=Object.fromEntries(Object.entries(recipeSchema.properties.properties.properties).filter(([key])=>
@@ -135,14 +136,14 @@ function budgetIssue(features,it,{energy=50,section='groove'}={}){
   return null;
 }
 
-function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[]}={}){
+function checkedRecipe(raw,{prompt='',energy=50,webgpu=true,recent=[],rejectedHeroes=[]}={}){
   if(!object(raw)||Object.keys(raw).some(k=>!Object.hasOwn(recipeSchema.properties,k))||
     typeof raw.name!=='string'||!raw.name.trim()||raw.name.length>80||!HEROES.includes(raw.hero))
     throw Error('Invalid planner recipe');
   const it=parse(prompt);assertGeneratable(it);
   if(!webgpu&&(SIMS.includes(raw.hero)||raw.hero==='simcloner'))throw Error('Recipe requires WebGPU');
   if(it.visuals.length&&it.visuals[0].mode!==raw.hero)throw Error('Recipe changed the requested subject');
-  if(!prompt&&recent.slice(-3).includes(raw.hero))throw Error('Choose a hero outside the last three automatic compositions');
+  if(!prompt&&recentHeroes({recent,rejectedHeroes}).has(raw.hero))throw Error('Choose a hero outside the last three automatic compositions and recently rejected concepts');
   const alias={simparticles:'particles',simfluid:'fluid',simsmoke:'smoke',simcloner:'cloner'};
   if(it.no.has(raw.hero)||it.no.has(alias[raw.hero]))throw Error('Recipe uses an excluded subject');
   if(!Array.isArray(raw.palette)||raw.palette.length<2||raw.palette.length>8||raw.palette.some(c=>typeof c!=='string'||!/^#[0-9a-f]{6}$/i.test(c)))

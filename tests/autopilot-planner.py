@@ -58,6 +58,9 @@ with sync_playwright() as p:
             else:
                 context = data["context"]
                 hero = "sphere" if "sphere" in context["prompt"] else "circle"
+                if not context["prompt"]:
+                    available = {h["id"] for h in data["catalog"]["heroes"]}
+                    hero = next(h for h in ["circle", "sphere", "linear", "concentric", "spiral", "torus", "knot"] if h in available)
                 recipes = [{
                     "name": "Model composition " + str(i),
                     "hero": hero,
@@ -98,14 +101,19 @@ with sync_playwright() as p:
     page.wait_for_function("window.pro")
     page.evaluate("pro.autopilot.settings({write:false,layers:'auto',match:100})")
     page.evaluate("pro.workspace('auto')")
+    assert page.locator('[data-property="apRead"]').count() == 0, "The description interpretation summary must stay removed"
     assert page.get_by_role("button", name="Connect", exact=True).count() == 1
     page.get_by_role("button", name="Connect", exact=True).click()
     page.wait_for_function("['ready','error'].includes(pro.autopilot.planner.status().state)")
     assert page.evaluate("pro.autopilot.planner.status().state") == "ready", (
         page.evaluate("pro.autopilot.planner.status()"), errors, requests)
 
-    def create(prompt, expected="selected"):
-        page.evaluate("prompt=>pro.autopilot.create(prompt)", prompt)
+    def create(prompt, expected="selected", ui=False):
+        if ui:
+            page.locator('[data-property="apPrompt"]').fill(prompt)
+            page.locator('[data-property="apPrompt"]').press("Enter")
+        else:
+            page.evaluate("prompt=>pro.autopilot.create(prompt)", prompt)
         page.wait_for_function("!pro.autopilot.status().auditioning", timeout=120000)
         status = page.evaluate("pro.autopilot.status()")
         assert status["quality"]["status"] == expected, status
@@ -113,7 +121,7 @@ with sync_playwright() as p:
             page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
         return status
 
-    selected = create("sphere, no glow")
+    selected = create("sphere, no glow", ui=True)
     assert selected["quality"]["source"] == "local-ai"
     assert selected["quality"]["recipe"]["name"].startswith("Model composition")
     assert len(selected["quality"]["receipts"]) == 3, "A single concise model plan still gets three rendered auditions"
@@ -180,6 +188,23 @@ with sync_playwright() as p:
       return pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).reduce((sum,g)=>
         sum+g.nodes.reduce((n,node)=>n+(FX_COST[node.type]||0),0),0)<=5;
     }"""), "Compiling a rich prompt cannot bypass the actual scene rendering budget"
+    mode["value"] = "good"
+    page.evaluate("pro.autopilot.settings({layers:'3',write:false})")
+    trio = create("circle, no glow")
+    assert page.evaluate("pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).length") == 3
+    assert trio["quality"]["design"]["receipts"], "Three compatible layers must complete a rendered design edit"
+    page.evaluate("pro.autopilot.settings({layers:'1',write:true})")
+    mode["value"] = "reject"
+    create("", "rejected")
+    sketch = next(json.loads(r["body"]["messages"][1]["content"]) for r in reversed(requests)
+                  if r["path"] == "chat" and json.loads(r["body"]["messages"][1]["content"]).get("stage") == "sketch")
+    rejected_hero = sketch["candidates"][0]["recipe"]["hero"]
+    mode["value"] = "good"
+    resumed = create("")
+    assert resumed["quality"]["recipe"]["hero"] != rejected_hero, "Automatic design must move past a rejected concept instead of retrying it indefinitely"
+    assert any(rejected_hero in json.loads(r["body"]["messages"][1]["content"])["context"].get("rejectedHeroes", [])
+               for r in requests if r["path"] == "chat"), "Rejected concepts inform the next automatic proposal"
+    page.evaluate("pro.autopilot.settings({write:false})")
     mode["value"] = "reject-edited"
     before = page.evaluate("pro.getProject()")
     create("sphere", "rejected")

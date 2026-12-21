@@ -146,7 +146,7 @@ export async function designScene(planner,audition,context,{render,loadReference
     const sketch=!working;
     const payload={task:sketch?'Select the most promising sketch to develop, even if unfinished. This is not final acceptance. The next step gives you full scene controls.':
       'Design an excellent Audiograph scene using executable graph edits.',stage:sketch?'sketch':'design',
-      context,budget:{layers:context.maxLayers||4,imageEffectCost:context.energy>70?6:5},
+      context,budget:{layers:context.maxLayers||4,imageEffectCostPerLayer:context.energy>70?6:5},
       remaining:{renders:2-edits,inspections:2-inspections},
       actions:sketch?['select']:[...(canEdit?['edit']:[]),...(canInspect?['inspect']:[]),
         ...(canAccept?['accept']:[]),...(canFinish||!canEdit?['reject']:[])],
@@ -212,8 +212,10 @@ export async function designScene(planner,audition,context,{render,loadReference
         throw Error('The design must preserve the explicitly selected layer count');
       if(JSON.stringify(describeDesign(project))===JSON.stringify(describeDesign(source.project)))
         throw Error('Every proposed value already equals its current value: '+JSON.stringify(result.edits)+'. Use different values or add a new feature; do not repeat this transaction.');
-      const cost=project.layers.reduce((sum,g)=>sum+g.nodes.reduce((n,node)=>n+(FX_COST[node.type]||0),0),0);
-      if(cost>(context.energy>70?6:5))throw Error('Scene exceeds the real-time image-effect budget');
+      for(const layer of project.layers){
+        const cost=layer.nodes.reduce((sum,node)=>sum+(FX_COST[node.type]||0),0);
+        if(cost>(context.energy>70?6:5))throw Error('Layer '+layer.id+' exceeds the real-time image-effect budget');
+      }
     }catch(error){
       feedback='Edits were not applied: '+error.message;
       history.push({action:'invalid-edit',applied:false,reason:result.reason,error:error.message});edits++;continue;
