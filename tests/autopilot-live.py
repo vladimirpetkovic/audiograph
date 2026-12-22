@@ -74,14 +74,15 @@ with sync_playwright() as p:
         previousPixels=data;frame=next;previous=now;requestAnimationFrame(sample);
       };requestAnimationFrame(sample);
     }""")
-    page.evaluate("pro.autopilot.settings({changes:'everything',write:false,prompt:'',layers:'auto',match:87,trigger:'song',every:60,hold:true,live:true})")
+    page.evaluate("layers=>pro.autopilot.settings({changes:'everything',write:false,prompt:'',layers,match:87,trigger:'song',every:60,hold:true,live:true})",
+                  os.environ.get("AUDIOGRAPH_LAYERS", "auto"))
     try:
         page.wait_for_function("pro.autopilot.status().changes>0&&!pro.autopilot.status().fading", timeout=45000)
     except Exception:
         print("Startup:", page.evaluate("pro.autopilot.status()"), page.evaluate("pro.stats()"), errors, flush=True)
         raise
     page.evaluate("pro.autopilot.settings({hold:true})")
-    graphs, palettes, timings, pictures = [], [], [], []
+    graphs, palettes, timings, pictures, families, renderers = [], [], [], [], set(), set()
     artifacts = os.environ.get("AUDIOGRAPH_ARTIFACTS")
     if artifacts:
         Path(artifacts).mkdir(parents=True, exist_ok=True)
@@ -108,8 +109,25 @@ with sync_playwright() as p:
         graphs.append(json.dumps([[n["type"], n["props"]] for g in active for n in g["nodes"]], sort_keys=True))
         palettes.append(json.dumps([n["props"] for g in active for n in g["nodes"] if n["type"] in ["background","palette"]], sort_keys=True))
         if scene == "generated":
-            assert any(n["type"] == "shader" for g in active for n in g["nodes"]), project
-            assert any(n["type"] in ["lens", "bloom", "cutter", "feedback", "trails"] for g in active for n in g["nodes"])
+            nodes = [n for g in active for n in g["nodes"]]
+            assert not any(n["type"] in ["shader", "templateMorph"] for n in nodes), "Automatic scenes must be native compositions, not custom shaders or preset copies"
+            types = {n["type"] for n in nodes}
+            renderers.update(types & {"cloner", "waveform2d", "gpuParticles", "attractor"})
+            families.add(page.evaluate("pro.autopilot.status().quality.native.family"))
+            assert {"audioIn", "smooth", "map", "output"} <= types, types
+            assert types & {"material", "flowField", "vorticity", "wave", "feedback"}, types
+            assert types & {"lens", "bloom", "grade"}, types
+            assert all(len(g["nodes"]) >= 8 for g in active), active
+            if i == 0:
+                drivers = [n["id"] for g in active for n in g["nodes"] if n["type"] == "map"]
+                before = page.evaluate("ids=>ids.map(id=>pro.value(id))", drivers)
+                page.wait_for_timeout(400)
+                after = page.evaluate("ids=>ids.map(id=>pro.value(id))", drivers)
+                assert any(isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a-b) > 1e-6
+                           for a, b in zip(before, after)), "Native parameter drivers must respond to the real demo audio"
+            print("Native scene:", i+1, page.evaluate("""() => ({family:pro.autopilot.status().quality.native.family,
+              camera:pro.getProject().settings.camera,engines:Object.fromEntries(Object.entries(pro.stats().engines)
+                .map(([id,e])=>[id,{gpuMs:e.sim?.gpuMs,mode:e.mode,radius:pro.engine(id)?.w?.__agScene?.boundsRadius}]))})"""), flush=True)
         if i == 3:
             page.evaluate("pro.dissolve(false)")
         assert page.locator('iframe[title="Audiograph offscreen audition"]').count() == 0
@@ -141,6 +159,14 @@ with sync_playwright() as p:
                "renderFps": sum(s["frames"] for s in samples[5:])/sum(deltas)*1000,
                "frameP95Ms": deltas[int(len(deltas)*.95)],
                "worstFrameMs": max(deltas), "darkFrames": len(dark),"longestFrozenFrames":longest_frozen}
+    for phase in dict.fromkeys(s["phase"] for s in samples):
+        subset=[s for s in samples if s["phase"]==phase]
+        phase_fps=sum(s["frames"] for s in subset)/sum(s["dt"] for s in subset)*1000
+        print("Phase:",phase,{"fps":round(phase_fps,1),
+          "worstMs":round(max(s["dt"] for s in subset),1)},flush=True)
+        assert phase_fps >= 24, (phase, phase_fps)
+    if artifacts:
+        (Path(artifacts)/"samples.json").write_text(json.dumps(samples))
     print(json.dumps(metrics), flush=True)
     if dark:
         print("Dark samples:", json.dumps(dark[:8]), flush=True)
@@ -152,6 +178,7 @@ with sync_playwright() as p:
     assert metrics["renderFps"] >= 24, metrics
     assert metrics["worstFrameMs"] < 250, metrics
     if all(scene == "generated" for scene in scenes):
+        assert len(families) >= 4 and len(renderers) >= 3, (families, renderers)
         assert longest_frozen < 15, "Rendered output must keep animating between scene changes"
     assert max(timings) < 500, metrics
     assert not errors, errors

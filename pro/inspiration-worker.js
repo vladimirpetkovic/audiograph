@@ -1,7 +1,7 @@
 import {SCENES,SCENE_FILES} from './scenes.js?v=echo-v1';
 import {ORIGINAL_PRESETS} from './templates.js';
 import {readUserTemplates} from './template-store.js';
-import {describeTemplate,learnTemplates} from './inspiration.js';
+import {describeTemplate,learnTemplates} from './inspiration.js?v=native-v1';
 
 const builtins=new Map();
 async function builtin(name){

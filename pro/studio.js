@@ -39,8 +39,8 @@ import {Auditioner,directLayer,canonicalGraph,slotGraph,measure,featureCatalog} 
 import {Planner,recipePicks,applyRecipe} from './planner.js';
 import {DesignKnowledge,designScene} from './designer.js';
 import {indexTemplate} from './composition.js';
-import {synthesis,SURFACE_SHADER} from './synthesis.js?v=live-v1';
-import {learnTemplates} from './inspiration.js';
+import {composeNative} from './native-composition.js?v=native-v1';
+import {learnTemplates} from './inspiration.js?v=native-v1';
 const AUDITION=new URLSearchParams(location.search).has('audition');
 import {WORDS as CURATOR_WORDS,VOCAB as CURATOR_VOCAB,clonerRig,recordUsage} from './curator.js';
 import {SCENES,SCENE_FILES} from './scenes.js?v=echo-v1';
@@ -1779,7 +1779,7 @@ function dissolveDraw(dt){
   if(!fade)return;
   // Only engines drawn in the last moment hold the fade; idle ones (an Object feeding a Cloner) never get ready.
   const now=performance.now(),waiting=apBusy()||[...engines.values()].some(e=>now-(e.drawnAt||0)<500&&(e.status==='starting'||(e.mode?.startsWith?.('sim')&&e.w?.agSim?.status?.()!=='ready')));
-  if(waiting&&!fade.noHold&&(fade.hold+=dt)<10){}else fade.t=Math.min(1,fade.t+dt/fade.dur);
+  if(waiting&&!fade.noHold&&(fade.hold+=dt)<10){}else fade.t=Math.min(1,fade.t+dt*(apTrans?.fast?4:1)/fade.dur);
   const a=1-fade.t*fade.t*(3-2*fade.t);
   if(a>0){previewCtx.globalAlpha=a;previewCtx.globalCompositeOperation='source-over';previewCtx.drawImage(fadeCv,0,0);previewCtx.globalAlpha=1;}
   if(fade.t>=1)fade=null;
@@ -3969,7 +3969,9 @@ async function frameScene(){
       const e=engines.get(id),api=e?.w?.__agScene;
       if(!api||e.status==='starting')throw Error('3D objects are still loading. Press F again when they appear.');
       let bound=rendererRadius(e);
-      if(e.w.__agParticles3d?.shared){
+      const surfaceFlow=state.layers.some(g=>g.nodes.some(n=>n.id===id&&n.props.particleSurfaceFlow));
+      // Surface-following particles already share their emitter's bounds.
+      if(e.w.__agParticles3d?.shared&&!surfaceFlow){
         const data=await e.w.agSim.particleState(true);
         if(data)for(let i=0;i<data.length;i+=16)if(data[i+8]>0)bound=Math.max(bound,Math.hypot(data[i],data[i+1],data[i+2])+.1);
       }
@@ -5020,7 +5022,7 @@ function apRefreshInspiration(){
     try{
       await ensureTemplates();if(id!==apInspirationRequest)return;
       if(!apInspirationWorker){
-        apInspirationWorker=new Worker(new URL('./inspiration-worker.js?v=live-v1',import.meta.url),{type:'module'});
+        apInspirationWorker=new Worker(new URL('./inspiration-worker.js?v=native-v1',import.meta.url),{type:'module'});
         apInspirationWorker.onmessage=({data})=>{
           if(data.id!==apInspirationRequest||data.revision!==compositionRevision)return;
           apInspiration={...data,state:data.errors.length?'partial':'ready'};
@@ -5046,7 +5048,7 @@ const AP_PARTS=['a','r','p','y','s','o'],apIds=k=>({g:'ap-L'+k,a:'ap-a'+k,r:'ap-
 const apLayer=k=>state.layers.find(g=>g.id==='ap-L'+k);
 const apNode=(k,key)=>apLayer(k)?.nodes.find(n=>n.id===apIds(k)[key]);
 const apIsSlots=()=>state.layers.length===4&&[0,1,2,3].every(k=>AP_PARTS.every(x=>apNode(k,x)));
-const apBusy=()=>!!(apWant||apSelecting||apTrans?.warm.length);
+const apBusy=()=>!!(apSelecting||apTrans?.warm.length||apWant&&!apTrans);
 // The original's look generator runs inside any ready engine frame.
 function apWin(){
   for(const e of engines.values())if(e.status==='ready'&&e.w?.agAI)return e.w;
@@ -5072,13 +5074,20 @@ function apEnsure(){
     if(!apSlots.some(s=>s.role>=0)){let role=0;for(let k=0;k<4;k++){const g=apLayer(k),r=apNode(k,'r'),s=apNode(k,'s');
       if(g.visible&&g.opacity>.01&&role<4)apSlots[k]={role:role++,layer:{layout:autopilot.isImageVisual(r.type)||r.type==='shader'?r.type:r.type==='cloner'?'simcloner':r.props.mode,
         params:{...r.props.look},opacity:g.opacity*100,spin:(s.props.spin||0)*(s.props.dir==='left'?-1:1),speed:s.props.speed||1,
-        ...(r.type==='shader'?{synthesized:true}:{})},f0:0};}}
+        ...(r.type==='shader'||s.type==='map'?{synthesized:true}:{})},f0:0};}}
     return true;
   }
   apTrans=null;apTweens.clear();for(const s of apSlots)Object.assign(s,{role:-1,layer:null,f0:0});
-  apSnapshot(dissolveOn?2.5:.001,false,true);
-  nextFade=2.5;
-  if(!attempt(()=>importProject({...clone(state),layers:[0,1,2,3].map(apEmptyLayer)},'Autopilot: its own four layers')))return false;
+  const outgoing=state.layers.filter(g=>g.visible&&g.opacity>.001),layers=[0,1,2,3].map(apEmptyLayer);
+  for(const [k,g] of outgoing.entries()){
+    const aliases=apEmptyLayer(k),copy=clone(g),output=copy.nodes.findLast(n=>n.type==='output');
+    if(output){const old=output.id;output.id=apIds(k).o;for(const edge of copy.edges)if(edge.to===old)edge.to=output.id;}
+    layers[k]={...copy,id:aliases.id,nodes:[...copy.nodes,...aliases.nodes.filter(n=>!output||n.type!=='output')]};
+  }
+  if(!attempt(()=>importProject({...clone(state),layers},'Autopilot: its own four layers')))return false;
+  for(const [k,g] of outgoing.entries())apSlots[k]={role:k,layer:{layout:'existing',params:{},opacity:g.opacity*100,
+    spin:0,speed:1,synthesized:true},f0:0};
+  fade=null;nextFade=0;fadeSigState=state;fadeSig=drawSig(state);
   engineFor('__fx');
   return true;
 }
@@ -5139,33 +5148,31 @@ function apAssign(w,k,l,role,opacity=.001){
     wired,curated:prepared.curated,rig:prepared.rig};
   reconcile();
 }
-function apSynthesize(){
-  const error=checkShader(SURFACE_SHADER);if(error)throw error;
+function apComposeNative(){
   if(apInspiration.state==='idle')apRefreshInspiration();
-  const seed=crypto.getRandomValues(new Uint32Array(1))[0],spec=synthesis(seed,apEnergy,apInspiration.language,gen.primaryHist);
-  const id=apIds(0),mk=(type,key,x,props={})=>({...node(type,x,100,props),id:id[key]});
-  const sound=mk('audioIn','a',40),band=mk('audio','y',230,{band:'bass'}),
-    smooth=mk('smooth','s',420,{attack:180,release:1100}),
-    palette=mk('background','p',40,{fill:'vertical',c1:spec.colors[0],c2:spec.colors[1]}),
-    render=mk('shader','r',800,{example:'Custom',code:spec.code,...Object.fromEntries(spec.knobs.map((v,i)=>['k'+(i+1),v]))}),
-    output=mk('output','o',1200);
-  const range={...node('map',610,100,{scale:.12,offset:spec.knobs[1]/100}),id:id.r+'-response'};
-  const props={lens:{chroma:3,vignette:12,grain:2},bloom:{bloom:12,edge:0},
-    cutter:{pattern:'golden',pieces:5,seed:seed%1000,shuffle:0,scale:6,move:4,rotate:0,recolor:0,gap:1,glide:900},
-    feedback:{decay:.35,zoom:1.005,rotate:.1,hue:0,smooth:0},
-    trails:{trails:22,feedback:0,smooth:0}}[spec.finish];
-  const finish={...node(spec.finish,1000,100,props),id:id.r+'-finish'};
-  const edge=(from,out,to,input)=>({from:from.id,out,to:to.id,input});
-  const graph={id:id.g,name:spec.name,visible:true,opacity:1,blend:'source-over',
-    nodes:[sound,band,smooth,range,palette,render,finish,output],
-    edges:[edge(sound,'audio',band,'audio'),edge(band,'value',smooth,'value'),edge(smooth,'value',range,'value'),
-      edge(range,'value',render,'k2'),edge(sound,'audio',render,'audio'),edge(palette,'image',render,'image'),
-      edge(render,'image',finish,'image'),edge(finish,'image',output,'image')]};
-  if(TYPES[spec.finish].inputs.audio)graph.edges.push(edge(sound,'audio',finish,'audio'));
-  const layer={layout:'shader',params:{_colorMode:'toneramp',_toneStops:spec.colors},opacity:100,spin:0,speed:1,
-    synthesized:true,prepared:{graph:validate({format:'audiograph-pro',version:VERSION,layers:[graph]}).layers[0],curated:[spec.finish]}};
-  gen.scene=null;gen.primaryHist.push(spec.name);if(gen.primaryHist.length>12)gen.primaryHist.shift();
-  return {roles:[{fresh:true,layer}],stagger:[0],spec:{colors:spec.colors},scene:{label:spec.name}};
+  const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+  const first=composeNative({seed,energy:apEnergy,language:apInspiration.language,history:gen.primaryHist,webgpu:!!navigator.gpu});
+  const count=ap.layers==='auto'?(['architecture','ribbons','sculpture','surface'].includes(first.family)?2:1):+ap.layers;
+  const roles=Array.from({length:count},(_,role)=>{
+    const spec=role?composeNative({seed,energy:apEnergy,language:apInspiration.language,family:first.family,role}):first;
+    if(role){spec.colors=first.colors;for(const n of spec.graph.nodes){
+      if(n.type==='palette')n.props.stops=first.colors.map(c=>({c,auto:false}));
+      if(n.type==='attractor')n.props.color=first.colors[2];
+    }}
+    const id=apIds(role),graph=spec.graph,names=new Map(graph.nodes.map((n,i)=>[n.id,id.r+'-n'+i]));
+    for(const [key,value] of Object.entries(spec.ids))names.set(value,id[key]);
+    for(const n of graph.nodes)n.id=names.get(n.id);
+    for(const edge of graph.edges){edge.from=names.get(edge.from);edge.to=names.get(edge.to);}
+    graph.id=id.g;
+    const render=graph.nodes.find(n=>n.id===id.r);
+    const layout=render.type==='cloner'?'simcloner':render.props.mode||render.type;
+    return {fresh:true,layer:{layout,params:{_colorMode:'toneramp',_toneStops:spec.colors},opacity:graph.opacity*100,
+      spin:0,speed:1,synthesized:true,prepared:{graph:validate({format:'audiograph-pro',version:VERSION,layers:[graph]}).layers[0],
+        curated:graph.nodes.map(n=>n.type).filter(type=>Object.hasOwn(CURATOR_VOCAB,type))}}};
+  });
+  gen.scene=null;gen.primaryHist.push(first.family);if(gen.primaryHist.length>12)gen.primaryHist.shift();
+  return {roles,stagger:roles.map(()=>0),spec:{colors:first.colors},scene:{label:first.name},
+    native:{seed,family:first.family,frameScale:first.frameScale,spatial:first.spatial,camera:first.camera}};
 }
 function apDecorate(g,k,role,rig,seed,preferred=[],recipe=null){
   const base=apSlotLayer(k),keep=new Map(g.nodes.map(n=>[n.id,n]));g.nodes=base.nodes.map(n=>keep.get(n.id)||n);g.edges=base.edges;
@@ -5218,8 +5225,8 @@ function apReady(k){
   if(!drawn.length)return frame-(apSlots[k].born||0)>=2&&
     (apNode(k,'r')?.type==='shader'||autopilot.isImageVisual(apNode(k,'r')?.type));
   return drawn.every(([n,e])=>{
-    const sim=isSim(n.props.mode)||n.type==='cloner';
-    return e.status==='ready'&&(!sim||e.w?.agSim?.status?.()==='ready')&&
+    const sim=isSim(n.props.mode)&&n.type!=='cloner',gpu=sim||n.type==='cloner'||n.type==='waveform3d'&&n.props.render==='normal';
+    return e.status==='ready'&&(!gpu||e.w?.agSim?.status?.()==='ready')&&
       e.frames-(apSlots[k].frames?.[n.id]||0)>=(sim?45:8);
   });
 }
@@ -5230,6 +5237,8 @@ function apTween(g,n,key,to,dur){
 }
 function apRecolor(g,colors,dur){
   if(!colors?.length)return;const to=apPalette(colors);
+  for(const n of g.nodes)if(['attractor','polarPlot','cellular','epicycles','oscilloscope'].includes(n.type))
+    apTween(g,n,'color',colors[Math.min(2,colors.length-1)].slice(0,7),dur);
   for(const n of g.nodes)if(n.type==='background'){apTween(g,n,'c1',colors[0].slice(0,7),dur);apTween(g,n,'c2',colors.at(-1).slice(0,7),dur);}
   for(const n of g.nodes)if(n.type==='palette'&&!g.edges.some(e=>e.to===n.id&&e.input!=='shape'&&e.input!=='image'&&e.input!=='visual')){
     if(n.props.mode==='solid')apTween(g,n,'solid',to.solid,dur);
@@ -5483,6 +5492,12 @@ async function apSelect(w,kind,dur,rebuild){
 function apApplyStack(w,st,kind,dur){
   if(apTrans){apSnapshot(Math.max(.6,Math.min(dur,1.5)),false,true);for(const f of apTrans.fades){const g=apLayer(f.k);if(g)g.opacity=f.to>0?f.to:0;}apTrans=null;}
   const enginesIn=layers=>layers.reduce((sum,g)=>sum+g.nodes.filter(n=>isEngine(n.type)).length,0);
+  if(st.native&&(st.roles.length===4||apActive().length===4||
+    enginesIn(state.layers)+enginesIn(st.roles.map(r=>r.layer.prepared.graph))>LIMITS.emitters)){
+    apNativeNext({pending:st.roles.map((r,i)=>({...r,i})).sort((a,b)=>(a.i===0)-(b.i===0)),
+      count:st.roles.length,kind,dur});
+    apCount++;ap.last=(AP_SECTION[kind]||kind)+' → '+st.scene.label;renderUI();apStatus(true);return;
+  }
   let snapshot=!!fade&&!fade.noHold;
   if(st.roles.length===4||apActive().length===4||
     enginesIn(state.layers)+enginesIn(st.roles.filter(r=>r.fresh).map(r=>r.layer.prepared.graph))>LIMITS.emitters){
@@ -5509,12 +5524,41 @@ function apApplyStack(w,st,kind,dur){
   apCount++;ap.last=(AP_SECTION[kind]||kind)+' → '+(st.scene?st.scene.label+': ':'')+st.roles.map(r=>nameOf(r.layer.layout)).join(' + ');
   renderUI();apStatus(true);
 }
+function apNativeNext(queue){
+  const cost=g=>g.nodes.filter(n=>isEngine(n.type)).length,active=apActive(),
+    total=state.layers.reduce((n,g)=>n+cost(g),0),free=[0,1,2,3].filter(k=>apSlots[k].role<0),
+    retiring=active.filter(k=>apSlots[k].role>=queue.count);
+  const index=free.length?queue.pending.findIndex(r=>total+cost(r.layer.prepared.graph)<=LIMITS.emitters):-1;
+  if(index>=0){
+    const r=queue.pending.splice(index,1)[0],k=free[0],old=active.find(k=>apSlots[k].role===r.i);
+    apAssign(apWin(),k,r.layer,r.i);
+    const fades=[{k,from:.001,to:r.layer.opacity/100,st:0}];
+    if(old!==undefined){apSlots[old].role=-1;fades.push({k:old,from:apLayer(old).opacity,to:0,st:0,out:r.i});}
+    apTrans={t:0,dur:dissolveOn?Math.max(.3,queue.dur):.001,fades,warm:[k],wt:0,kind:queue.kind,nativeQueue:queue};
+    if(!r.i&&queue.framing){Object.assign(apTrans,queue.framing);queue.framing=null;}
+    apOrder(fades);return;
+  }
+  if(!queue.pending.length&&!retiring.length)return;
+  const replacement=queue.pending.map(r=>({r,k:active.find(k=>apSlots[k].role===r.i)}))
+    .find(({r,k})=>k!==undefined&&active.length>1&&total-cost(apLayer(k))+cost(r.layer.prepared.graph)<=LIMITS.emitters);
+  const k=retiring.at(-1)??replacement?.k;
+  if(k===undefined){
+    if(active.length!==1||!queue.pending.length)throw Error('Native Autopilot cannot fit the next voice within its renderer budget');
+    apSnapshot(dissolveOn?queue.dur:.001,false,true);
+    Object.assign(apLayer(active[0]),apEmptyLayer(active[0]));apSlots[active[0]].role=-1;
+    reconcile();apNativeNext(queue);return;
+  }
+  apSlots[k].role=-1;
+  apTrans={t:0,dur:.2,fades:[{k,from:apLayer(k).opacity,to:0,st:0,out:queue.count}],
+    warm:[],wt:0,kind:queue.kind,nativeQueue:queue};
+}
 function apChange(kind,dur=durFor(kind,ap.every),changes=ap.changes,force=false,rebuild=false,designNow=false){
   if(liveBefore)return;
   if(apSelecting&&!force)return;
   if(force&&apSelecting)apCancelSelection();
   const w=apWin();
   if(!w){apWant={kind,dur,changes,force,rebuild,designNow};return;}
+  if(apTrans&&force&&!designNow){apWant={kind,dur,changes,force,rebuild,designNow};apTrans.fast=true;return;}
   // Mid-fade: a drop hurries the fade along and follows straight after; other changes wait their turn.
   if(apTrans&&!force&&!apWant){apPending=kind;if(kind==='drop'){apTrans.fast=true;apTrans.later=null;}return;}
   apWant=null;apPending=null;
@@ -5526,9 +5570,9 @@ function apChange(kind,dur=durFor(kind,ap.every),changes=ap.changes,force=false,
   if(changes==='everything'){
     if(ap.live&&!designNow||!ap.prompt.trim()||ap.write){
       try{
-        const automatic=ap.write||!ap.prompt.trim(),synthesized=automatic&&!gen.force&&['auto','1'].includes(String(ap.layers));
+        const automatic=ap.write||!ap.prompt.trim(),synthesized=automatic&&!gen.force;
         if(automatic){gen.setVibe(w,'');apVibeFor=null;}
-        const st=synthesized?apSynthesize():gen.stack(w,kind,rebuild||!apIsSlots()?[]:apActive().map(k=>apSlots[k].layer));
+        const st=synthesized?apComposeNative():gen.stack(w,kind,rebuild||!apIsSlots()?[]:apActive().map(k=>apSlots[k].layer));
         let fit=false;
         if(!synthesized)for(const [role,r] of st.roles.entries())if(r.fresh){
           const seed=crypto.getRandomValues(new Uint32Array(1))[0];
@@ -5545,9 +5589,16 @@ function apChange(kind,dur=durFor(kind,ap.every),changes=ap.changes,force=false,
         }
         if(!apEnsure())return;
         apApplyStack(w,st,kind,dur);
+        if(st.native?.spatial){
+          const framing={fit:true,frameScale:st.native.frameScale,camera:{...SCENE_CAMERA,...st.native.camera},
+            optical:st.native.family!=='constellation'};
+          if(apTrans.nativeQueue&&!apTrans.warm.some(k=>apSlots[k].role===0))apTrans.nativeQueue.framing=framing;
+          else Object.assign(apTrans,framing);
+        }
         if(fit)apTrans.fit=true;
         if(automatic&&state.settings.ground?.enabled)apTrans.ground={...state.settings.ground,enabled:false};
-        apQuality={status:'generated',source:synthesized?'procedural':'rules',receipts:[]};
+        apQuality={status:'generated',source:synthesized?'procedural':'rules',receipts:[],
+          ...(st.native?{native:{seed:st.native.seed,family:st.native.family}}:{})};
         apRewire();return;
       }catch(error){
         apQuality={status:'error',source:'rules',error:error.message};
@@ -5571,8 +5622,9 @@ function apTick(dt){
     T.wt+=dt;if(!T.warm.every(apReady)&&T.wt<(T.kind==='drop'?3:8))return;
     if(T.fit||T.camera||T.ground){
       const ids=new Set(T.warm.flatMap(k=>apLayer(k).nodes.map(n=>n.id)));
-      const radius=T.fit?Math.max(0,...[...sharedRenderers].filter(id=>ids.has(id)).map(id=>rendererRadius(engines.get(id)))):0;
-      const camera=radius>0&&Number.isFinite(radius)?frameCamera(T.camera||state.settings.camera,radius*1.15,WIDTH/HEIGHT):T.camera;
+      const renderers=T.frameScale?[...engines.keys()]:[...sharedRenderers];
+      const radius=T.fit?Math.max(0,...renderers.filter(id=>ids.has(id)).map(id=>rendererRadius(engines.get(id)))):0;
+      const camera=radius>0&&Number.isFinite(radius)?frameCamera(T.camera||state.settings.camera,radius*(T.frameScale||1.15),WIDTH/HEIGHT):T.camera;
       if(camera||T.ground){
         apSnapshot(dissolveOn?T.dur:.001,false,true);
         state.settings={...state.settings,...(camera?{camera}:{}),...(T.ground?{ground:T.ground}:{})};
@@ -5582,6 +5634,22 @@ function apTick(dt){
       T.fit=false;T.camera=null;T.ground=null;
     }
     if(T.settle>0){T.settle--;return;}
+    if(T.optical){
+      T.optical=false;
+      const source=frameImages.get(apLayer(T.warm[0]).id)?.canvas;
+      if(source){
+        const cv=Object.assign(document.createElement('canvas'),{width:96,height:54}),ctx=cv.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(source,0,0,96,54);
+        const pixels=ctx.getImageData(0,0,96,54).data;let x0=96,y0=54,x1=0,y1=0;
+        for(let y=0;y<54;y++)for(let x=0;x<96;x++){const i=(y*96+x)*4;
+          if(pixels[i+3]>16&&Math.max(pixels[i],pixels[i+1],pixels[i+2])>40){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}}
+        if(x1>x0&&y1>y0){
+          const ratio=Math.max(.65,Math.min(3,96*.85/(x1-x0+1),54*.78/(y1-y0+1)));
+          if(ratio>1.15||ratio<.85){state.settings.camera={...state.settings.camera,zoom:Math.min(CAMERA_ZOOM_MAX,state.settings.camera.zoom*ratio)};
+            T.settle=2;return;}
+        }
+      }
+    }
     if(T.snapshot)for(const f of T.fades){const g=apLayer(f.k);if(g)g.opacity=f.to;f.from=f.to;}
     T.warm=[];
   }
@@ -5593,7 +5661,8 @@ function apTick(dt){
   for(let k=0;k<4;k++)if(apSlots[k].role<0){Object.assign(apLayer(k),apEmptyLayer(k));apSlots[k].layer=null;}
   reconcile();
   apTrans=null;apOrder([]);renderLayers();
-  if(T.later?.length&&ap.changes==='everything')apRoll(T);
+  if(T.nativeQueue)apNativeNext(T.nativeQueue);
+  else if(T.later?.length&&ap.changes==='everything')apRoll(T);
 }
 // Exposure: a quiet passage on fine, faded looks can sit near black, so Autopilot gently opens its layers up
 // (louder response, quiet tones shown) and eases a blinding stack back. New looks start from their own values.
@@ -5616,7 +5685,7 @@ function apExposure(dt){
   // Sparse: a few faint strokes on black. Thicken and fill the lines in; if it still reads empty, move on to a new look.
   const sparse=lit<n*.06&&lv<10&&pilot.section!=='waiting';apThin=sparse?apThin+1:0;
   if(apThin>=2){apThin=0;
-    if(apBoosts<2){apBoosts++;for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=apNode(k,'p');if(!g||!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
+    if(apBoosts<2){apBoosts++;for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=g?.nodes.find(n=>n.type==='palette');if(!g||!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
       if(typeof r.props.thick==='number')apTween(g,r,'thick',Math.min(4,Math.round(Math.max(r.props.thick*1.25,2)*4)/4),1.2);
       if(typeof r.props.density==='number')apTween(g,r,'density',Math.min(380,Math.round(r.props.density*1.15/10)*10),1.2);
       if(pl&&pl.props.fade<1)apTween(g,pl,'fade',1,1.2);
@@ -5626,12 +5695,12 @@ function apExposure(dt){
   if(lv>100||clip/n>.25)for(const k of ks){const g=apLayer(k);if(g&&g.opacity>.55)g.opacity=Math.max(.55,Math.round(g.opacity*90)/100);}
   apDim=lv<1.5?Math.max(0,apDim)+1:lv>45||hot?Math.min(0,apDim)-1:0;
   if(Math.abs(apDim)<2)return;const up=apDim>0;apDim=0;
-  for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=apNode(k,'p');if(!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
+  for(const k of ks){const g=apLayer(k),r=apNode(k,'r'),pl=g?.nodes.find(n=>n.type==='palette');if(!r||autopilot.isImageVisual(r.type)||isSim(r.props.mode)||r.type==='cloner')continue;
     if('sensitivity' in TYPES[r.type].props){const v=+r.props.sensitivity||100,to=Math.max(up?v:Math.min(v,80),Math.min(110,v+(up?10:-20)));if(to!==v)apTween(g,r,'sensitivity',to,1.5);}
     if(up&&pl&&pl.props.fade<1)apTween(g,pl,'fade',Math.min(1,Math.round((pl.props.fade+.25)*20)/20),1.5);}
 }
 function apEnrich(ks){
-  ks.forEach((k,i)=>{const g=apLayer(k),pl=apNode(k,'p');if(!g||!pl||pl.props.mode==='solid')return;
+  ks.forEach((k,i)=>{const g=apLayer(k),pl=g?.nodes.find(n=>n.type==='palette');if(!g||!pl||pl.props.mode==='solid')return;
     const cur=(pl.props.stops||[]).map(x=>x.c),rr=richRamp(cur,gen.hue+i*30)||(gen.vb?.palette?null:richRamp([],gen.hue+i*30));if(!rr)return;
     const a=Math.round(Math.max(0,Math.min(1,+pl.props.fade||0))*255).toString(16).padStart(2,'0');rr[0]+=a;apRecolor(g,rr,2.5);});
 }
@@ -5854,7 +5923,7 @@ window.pro={
       status:()=>apPlanner.status(),feedback:rating=>apPlanner.feedback(rating)},examples:autopilot.EXAMPLES,write:o=>autopilot.write(o),parse:t=>autopilot.parse(t),read:t=>{const w=apWin();return w?vibeText(readVibe(w,t)):null;},create:t=>apCreate(t),
     change:(k,dur)=>apChange(k||'phrase',dur,ap.changes,true),scene:(id,k='groove')=>{gen.force=id;return apChange(k,1,'everything',true,true);},scenes:()=>AP_SCENES.map(x=>x.id),start:()=>apStart(),stop:()=>apStop(),
     settings:o=>{const {live,...rest}=o||{};if(Object.keys(rest).length)apCancelSelection();Object.assign(ap,rest);if(live===true&&!ap.live)apStart();else if(live===false)apStop();apSave();if(workspace==='auto')renderAutoPanel();return {prompt:ap.prompt,changes:ap.changes,layers:ap.layers,every:ap.every,match:ap.match,trigger:ap.trigger,level:ap.level,gap:ap.gap,live:ap.live,hold:ap.hold,write:ap.write};},
-    status:()=>({section:pilot.section,level:pilot.level,since:pilot.since,changes:apCount,tweens:apTweens.size,last:ap.last,live:ap.live,prompt:ap.prompt,fading:!!apTrans,warming:apBusy(),auditioning:apSelecting,designing:apSelecting&&apPlanner.status().state==='designing',readyDesign:false,quality:clone(apQuality),slots:apSlots.map((s,k)=>({role:s.role,layout:s.layer?.layout||null,opacity:apLayer(k)?.opacity??null}))})},cameraImport:parseCamera,mapping3d:map3d,mapping:()=>clone(curMap()),selectSurface:id=>{mapSel=id;mapPt=-1;renderMapPanel();renderOverlay();},
+    status:()=>({section:pilot.section,level:pilot.level,since:pilot.since,changes:apCount,tweens:apTweens.size,last:ap.last,live:ap.live,prompt:ap.prompt,fading:!!(apTrans||apWant),warming:apBusy(),auditioning:apSelecting,designing:apSelecting&&apPlanner.status().state==='designing',readyDesign:false,quality:clone(apQuality),slots:apSlots.map((s,k)=>({role:s.role,layout:s.layer?.layout||null,opacity:apLayer(k)?.opacity??null}))})},cameraImport:parseCamera,mapping3d:map3d,mapping:()=>clone(curMap()),selectSurface:id=>{mapSel=id;mapPt=-1;renderMapPanel();renderOverlay();},
   exportVideo:async cfg=>{
     if(cfg.tone){const b=new AudioBuffer({length:Math.round(cfg.tone*48000),numberOfChannels:2,sampleRate:48000});for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<d.length;i++)d[i]=.5*Math.sin(i/48000*2*Math.PI*110)*(i%12000<3000?1:.2);}cfg={...cfg,sound:{buffer:b,name:'tone'}};}
     const r=await exportVideo({height:HEIGHT,fps:30,quality:'standard',...cfg});return {bytes:r.blob?.size||0,frames:r.frames,width:r.width,height:r.height,head:r.blob?[...new Uint8Array(await r.blob.slice(0,12).arrayBuffer())]:null};},

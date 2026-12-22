@@ -330,6 +330,79 @@ with sync_playwright() as p:
         browser.close()
         raise SystemExit(0)
 
+    if os.environ.get("AUDIOGRAPH_CASE") == "native":
+        page.evaluate("pro.autopilot.settings({write:true,layers:'1',changes:'everything',hold:true,live:true,every:60})")
+        page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+        for count in ["1", "2", "3", "4"]:
+            page.evaluate("layers=>pro.autopilot.settings({layers,hold:true})", count)
+            page.evaluate("pro.autopilot.change('groove',.2)")
+            page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+            active = page.evaluate("pro.validate(pro.getProject()).layers.filter(g=>g.visible&&g.opacity>0)")
+            assert len(active) == int(count)
+            ramps = [n["props"]["stops"] for g in active for n in g["nodes"] if n["type"] == "palette"]
+            assert all(stops == ramps[0] for stops in ramps), "Supporting voices must share a coherent palette"
+            assert all(not any(n["type"] in ["shader", "templateMorph"] for n in g["nodes"]) for g in active)
+        page.evaluate("pro.autopilot.settings({layers:'1',hold:true})")
+        page.evaluate("pro.autopilot.change('groove',.2)")
+        page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+        for change in ["colors", "mood"]:
+            before = page.evaluate("JSON.stringify(pro.getProject().layers.flatMap(g=>g.nodes.filter(n=>n.type==='palette').map(n=>n.props.stops)))")
+            page.evaluate("changes=>pro.autopilot.settings({changes})", change)
+            page.evaluate("pro.autopilot.change('groove',.2)")
+            page.wait_for_function("!pro.autopilot.status().tweens", timeout=10000)
+            assert page.evaluate("JSON.stringify(pro.getProject().layers.flatMap(g=>g.nodes.filter(n=>n.type==='palette').map(n=>n.props.stops)))") != before
+        page.evaluate("""() => {
+          pro.autopilot.settings({changes:'everything',hold:false,every:60});
+          for(const g of pro.getProject().layers)if(g.visible&&g.opacity>0)for(const n of g.nodes)
+            if(n.type==='palette')pro.setProperty(n.id,'stops',[{c:'#dddddd',auto:false},{c:'#ffffff',auto:false}]);
+        }""")
+        page.wait_for_timeout(10000)
+        assert page.evaluate("""() => pro.getProject().layers.filter(g=>g.visible&&g.opacity>0).every(g=>
+          g.nodes.filter(n=>n.type==='palette').every(n=>n.props.fade>0))"""), "Exposure correction must not read an Audio node as a Palette and fade native scenes to black"
+        assert page.evaluate("pro.pixels()") > 1
+        page.evaluate("pro.autopilot.stop()")
+        saved = page.evaluate("pro.validate(JSON.parse(JSON.stringify(pro.getProject())))")
+        page.reload()
+        page.wait_for_load_state("networkidle")
+        page.wait_for_function("window.pro")
+        page.evaluate("project=>pro.importProject(project)", saved)
+        page.evaluate("pro.autopilot.settings({write:true,layers:'1',changes:'everything',hold:true,live:true})")
+        page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+        assert page.evaluate("pro.autopilot.status().quality.status") == "generated"
+        assert page.evaluate("!!pro.validate(pro.getProject())&&pro.pixels()>1")
+        page.evaluate("""async () => {
+          pro.autopilot.stop();
+          const {node}=await import('./graph.js'),nodes=[],edges=[],add=type=>{const n=node(type,0,0);nodes.push(n);return n;},
+            connect=(a,out,b,input)=>edges.push({from:a.id,out,to:b.id,input}),sound=add('audioIn');
+          let previous;
+          for(let i=0;i<8;i++){
+            const voice=add('waveform2d');voice.props.scale=50+i*8;connect(sound,'audio',voice,'audio');
+            if(previous){const merge=add('merge');connect(previous,previous.type==='merge'?'image':'shape',merge,'a');connect(voice,'shape',merge,'b');previous=merge;}
+            else previous=voice;
+          }
+          const output=add('output');connect(previous,'image',output,'image');
+          const project=pro.getProject();project.layers=[{id:'full-budget',name:'Full budget',visible:true,opacity:1,
+            blend:'source-over',nodes,edges}];pro.importProject(project);
+          pro.autopilot.settings({write:true,layers:'auto',changes:'everything',live:true});
+        }""")
+        page.wait_for_function("!pro.autopilot.status().fading", timeout=45000)
+        assert page.evaluate("pro.autopilot.status().quality.status") == "generated"
+        assert page.evaluate("!!pro.validate(pro.getProject())&&pro.pixels()>1")
+        for family in ["sculpture", "surface"]:
+            page.evaluate("""async family => {
+              pro.autopilot.stop();pro.dissolve(false);
+              const {composeNative}=await import('./native-composition.js'),spec=composeNative({seed:family==='sculpture'?203:204,family}),
+                project=pro.getProject();project.layers=[spec.graph];pro.importProject(project);
+            }""", family)
+            page.wait_for_function("mode=>pro.engine('native-5')?.mode===mode&&pro.engine('native-5').frames>8&&pro.pixels()>1",
+                                   arg="simcloner" if family == "sculpture" else "simparticles", timeout=30000)
+        assert page.evaluate("pro.engine('native-5').mode") == "simparticles"
+        assert page.evaluate("pro.frameScene()"), "Surface camera framing must use emitter bounds without a full-particle GPU readback"
+        assert not errors, errors
+        browser.close()
+        print("Native layer budgets, coherent palettes, Colors/Mood, sustained exposure and saved-project restart passed")
+        raise SystemExit(0)
+
     selected = create("sphere, no glow", ui=True)
     assert selected["quality"]["source"] == "local-ai"
     assert selected["quality"]["recipe"]["name"].startswith("Model composition")
@@ -449,7 +522,7 @@ with sync_playwright() as p:
         current = page.evaluate("""() => ({
           status:pro.autopilot.status(),
           visuals:pro.getProject().layers.filter(g=>g.visible&&g.opacity>.5).flatMap(g=>
-            g.nodes.filter(n=>n.type==='shader').map(n=>n.props.k1))
+            g.nodes.filter(n=>['cloner','waveform2d','waveform3d','gpuParticles','attractor'].includes(n.type)).map(n=>[n.type,n.props]))
         })""")
         print("Automatic cycle:", cycle + 1, current["status"]["changes"], current["status"]["quality"].get("recipe", {}).get("hero"), current["visuals"], flush=True)
         changes = current["status"]["changes"]
