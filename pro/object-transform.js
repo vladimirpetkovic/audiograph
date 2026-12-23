@@ -7,18 +7,6 @@ export function rotationMatrix(angles){
   const cols=[[1,0,0],[0,1,0],[0,0,1]].map(v=>rotatePoint(v,angles));
   return Array.from({length:9},(_,i)=>cols[i%3][Math.floor(i/3)]);
 }
-export function transformCloneGeometry(input,pose){
-  const arr=input.slice(),R=rotationMatrix(pose.rotation),s=pose.scale,p=pose.position;
-  for(let i=0;i<arr.length;i+=16){
-    for(const offset of [0,3,6,9]){
-      const normal=offset>=6,v=[0,1,2].map(a=>normal?arr[i+offset+a]/s[a]:arr[i+offset+a]*s[a]),
-        q=[0,1,2].map(r=>R[r*3]*v[0]+R[r*3+1]*v[1]+R[r*3+2]*v[2]),
-        len=normal?Math.hypot(...q)||1:1;
-      for(let a=0;a<3;a++)arr[i+offset+a]=q[a]/len+(normal?0:p[a]);
-    }
-  }
-  return arr;
-}
 export function poseMatrix(pose){
   const R=rotationMatrix(pose.rotation),matrix=new Float32Array(16);
   for(let c=0;c<3;c++)for(let r=0;r<3;r++)matrix[c*4+r]=R[r*3+c]*pose.scale[c];

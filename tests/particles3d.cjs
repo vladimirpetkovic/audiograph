@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
 const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,settings:{ground:{enabled:false,visible:false,height:-1.2,size:20}},layers:[{id:'L',name:'3D particles',visible:true,opacity:1,blend:'source-over',
   nodes:[{id:'o',type:'waveform3d',x:0,y:180,props:{mode:shape,render:'normal',stretchZ:180}},
     {id:'d',type:'value',x:0,y:0,props:{value:1}},
-    {id:'w',type:'waveform2d',x:0,y:360,props:{mode:'linear'}},
+    {id:'w',type:'waveform2d',x:0,y:360,props:{mode:'sine'}},
     {id:'e',type:'gpuParticles',x:220,y:0,props:{mode:'simparticles',space,particleDepth:4}},
     {id:'c',type:'camera3d',x:440,y:0,props:{orbit:0,tilt:0,dof:0}},
     {id:'out',type:'output',x:660,y:0,props:{}}],
@@ -52,8 +52,7 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     for(const key of ['opt:pSpSpeed','opt:pEmitScale','particleDepth','particleSpread','particleResponse','particleSurfaceFlow'])await emission.locator(`[data-property="${key}"]`).first().waitFor({state:'attached'});
     assert.equal(await emission.locator('input[data-property="opt:pEmitScale"]').inputValue(),'100','Wired emitter size defaults to a source match');
     await look.locator('[data-property="opt:pSpTrail"]').first().waitFor({state:'attached'});
-    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpTrail').max),'10000');
-    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpLife').max),'600');
+    assert.equal(await page.evaluate(()=>pro.engine('e').w.document.getElementById('pSpTrail').max),'1000');
     await emission.getByRole('button',{name:'Ultra',exact:true,includeHidden:true}).waitFor({state:'attached'});
     const floorSection=inspector.locator('[data-group="Floor"]');
     assert.equal(await floorSection.count(),0,'The floor is a Scene setting, not a per-emitter control');
@@ -65,20 +64,12 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     const waitDimension=dimension=>page.waitForFunction(d=>Object.values(pro.engine('e')?.w?.agSim.stats().layers||{}).some(s=>s.dimensions===d&&s.emitted>100),dimension,{timeout:30000});
     await dimensions.getByRole('button',{name:'2D',exact:true}).click();
     await waitDimension(2);
-    await page.evaluate(()=>pro.setProperty('e','opts',{pSpTrail:10000,pSpLife:600}));
-    await page.waitForFunction(()=>pro.engine('e').w.getLayoutParams().pSpTrail===10000&&pro.engine('e').w.getLayoutParams().pSpLife===600);
-    await page.waitForFunction(()=>pro.pixels()>.001,null,{timeout:30000});
     assert.equal(await inspector.locator('[data-property="moveX"],[data-property="uniformScale"],[data-property="sceneCameraOpen"]').count(),0,'2D exposes the original view controls, not world transforms');
     assert.equal(await inspector.locator('[data-group="Sound"]').count(),1,'Sound remains in the particle inspector');
     assert.equal(await page.evaluate(()=>pro.engine('e').w.__agParticles3d),null,'2D does not flatten the 3D backend');
     assert.equal((await state()).length%12,0,'2D keeps the original 48-byte particle layout');
-    assert.match(await page.evaluate(async()=>{
-      try{await pro.engine('e').w.agSim.captureParticles();return '';}catch(error){return error.message;}
-    }),/available.*3D particle simulation/,'Snapshots reject flat simulations clearly');
     const flatSaved=await page.evaluate(()=>pro.getProject());
     assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.space,'2d');
-    assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.opts.pSpTrail,10000);
-    assert.equal(flatSaved.layers[0].nodes.find(n=>n.id==='e').props.opts.pSpLife,600);
     await dimensions.getByRole('button',{name:'3D',exact:true}).click();
     await waitDimension(3);
     await page.evaluate(()=>pro.undo());
@@ -136,10 +127,6 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
       .some(s=>s.dimensions===3&&s.trailSegments===n),count);
     await setTrails(100);await trailSegments(4);
     await setTrails(1000);await trailSegments(8);
-    await page.evaluate(()=>pro.setProperty('e','opts',{pSpTrail:10000,pSpLife:600}));
-    await trailSegments(8);
-    await page.waitForFunction(()=>pro.engine('e').w.getLayoutParams().pSpTrail===10000&&pro.engine('e').w.getLayoutParams().pSpLife===600);
-    assert.ok(active(await state()).some(p=>p[8]>8),'Expanded lifetime reaches live GPU births rather than the old eight-second limit');
     assert.ok(await page.evaluate(()=>pro.pixels())>.02,'Maximum trails render in 3D');
     await setTrails(0);await trailSegments(0);
     if(process.env.AUDIOGRAPH_PARTICLES3D_SCREENSHOT)await page.locator('#preview').screenshot({path:process.env.AUDIOGRAPH_PARTICLES3D_SCREENSHOT});
@@ -154,108 +141,6 @@ const scene=(space='auto',shape='sphere')=>({format:'audiograph-pro',version:10,
     // A camera move changes projection, not the simulation positions.
     await page.evaluate(()=>{pro.pause(true);pro.engine('e').w.agSim.expMode(true);});
     await page.waitForTimeout(100);
-    await page.evaluate(()=>{
-      const w=pro.engine('e').w,bind=w.__agP3.bind;
-      w.__agP3.bind=function(dev,P,st,compute){
-        const group=bind.call(this,dev,P,st,compute);
-        window.particleCaptureFixture={dev,P,st,bind};w.__agP3.bind=bind;return group;
-      };
-      pro.setSceneCamera({turn:1});
-    });
-    await page.waitForFunction(()=>window.particleCaptureFixture);
-    const snapshotChecks=await page.evaluate(async()=>{
-      const {dev,P,st,bind}=window.particleCaptureFixture,w=pro.engine('e').w,api=w.agSim,
-        savedUniforms=st.U.slice(),backup=dev.createBuffer({size:st.pbuf.size,usage:w.GPUBufferUsage.COPY_DST|w.GPUBufferUsage.COPY_SRC}),
-        copy=(a,b)=>{const enc=dev.createCommandEncoder();enc.copyBufferToBuffer(a,0,b,0,a.size);dev.queue.submit([enc.finish()]);};
-      copy(st.pbuf,backup);
-      const uniform=savedUniforms.slice(),set=(key,value)=>uniform[64+w.AG_SIM_UF.indexOf(key)]=value,
-        data=new Float32Array(st.pbuf.size/4),stride=st.pbuf.size/st.pn/4,n=5001;
-      if(st.pn<n+3)throw Error('Snapshot fixture requires more than 5004 particle slots');
-      Object.entries({x1:0,x2:0,x3:1,x4:1,asp:1,oh:1000,psize:4,pglow:3,bass:.5,bpun:.6,response:.7,colorBy:0,emitColor:1}).forEach(([k,v])=>set(k,v));
-      for(let i=0;i<n;i++){
-        const o=i*stride;
-        data.set([i*.0001,.02,.1,0,.4,0,0,0,i===0?.97:i===1?.25:.75,1,.5,i===1?.75:.25,2,.5,.25,i===0?1:0],o);
-      }
-      data.set([0,0,6,0,0,0,0,0,.75,1,.5,.5],n*stride); // Behind the camera.
-      data.set([0,0,0,0,0,0,0,0,1,1,.5,.5],(n+1)*stride); // Zero birth fade.
-      data.set([0,0,0,0,0,0,0,0,0,1,.5,.5],(n+2)*stride); // Dead.
-      const palette=new Uint8Array(1024);
-      for(let i=0;i<256;i++)palette.set([i,255-i,64,255],i*4);
-      const controls=new Float32Array(40);controls.set([5,1000,0,1/60],4);
-      const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);},
-        close=(a,b,tolerance=.00002)=>Math.abs(a-b)<tolerance;
-      let successDestroyed=0,failureDestroyed=0;
-      const create=dev.createBuffer;
-      try{
-        const extra=st.extra3;let unavailable=false;
-        try{
-          st.extra3=null;
-          try{await api.captureParticles();}catch(error){unavailable=/available.*3D particle simulation/.test(error.message);}
-        }finally{st.extra3=extra;}
-        dev.queue.writeBuffer(st.pbuf,0,data);dev.queue.writeBuffer(st.ub,0,uniform);
-        dev.queue.writeBuffer(st.extra3.buffer,0,controls);
-        dev.queue.writeTexture({texture:st.rampTex},palette,{bytesPerRow:1024},[256,1]);
-        const original=await api.particleState(true);
-        dev.createBuffer=function(desc){
-          const b=create.call(this,desc),destroy=b.destroy;
-          b.destroy=function(){successDestroyed++;return destroy.call(this);};return b;
-        };
-        const pending=api.captureParticles();
-        dev.createBuffer=create;
-        // Writes after capture submission cannot alter the frozen result.
-        dev.queue.writeBuffer(st.pbuf,0,new Float32Array(data.length));
-        const captured=await pending;
-        const frozen=captured.positions[0]===data[0]&&captured.radii.length===n;
-        const empty=await api.captureParticles();
-        dev.queue.writeBuffer(st.pbuf,0,data);
-        const captures=[captured];
-        set('emitColor',0);
-        for(const colorBy of [0,1,2]){
-          set('colorBy',colorBy);dev.queue.writeBuffer(st.ub,0,uniform);
-          captures.push(await api.captureParticles());
-        }
-        const expected=(i,colorBy,source)=>{
-          const o=i*stride,age=1-data[o+8],fade=smooth(0,.06,age)*(1-smooth(.55,1,age)),z=5-data[o+2],
-            radius=Math.max(.2,4*(.55+.65*fade)*(.7+.6*data[o+10])*5/z)*2*z/(1000/Math.tan(.4)),
-            t=colorBy===1?age:colorBy===2?.4*.45:data[o+11],sample=Math.max(0,Math.min(255,t*256-.5)),
-            rgb=source?[2,.5,.25]:[sample/255,1-sample/255,64/255],
-            gain=3*fade*(.45+.55*.4)*(1+.9*.5*.6*.7);
-          return {radius,color:rgb.map(c=>c*gain)};
-        };
-        const appearance=captures.every((s,k)=>[0,1,n-1].every(i=>{
-          const e=expected(i,k===0?0:k-1,k===0&&i===0);
-          // Filtered unorm palette samples may use reduced interpolation precision.
-          return close(s.radii[i],e.radius)&&e.color.every((c,j)=>close(s.colors[i*3+j],c,.0003));
-        }));
-        const positions=captured.positions.every((v,i)=>v===data[Math.floor(i/3)*stride+i%3]);
-        const unchanged=JSON.stringify(await api.particleState(true))===JSON.stringify(original);
-        controls[5]=0;dev.queue.writeBuffer(st.extra3.buffer,0,controls);
-        const sharp=await api.captureParticles();
-        const noDof=sharp.radii.every((v,i)=>v===captures[3].radii[i])&&sharp.colors.every((v,i)=>v===captures[3].colors[i]);
-        dev.createBuffer=function(desc){
-          const b=create.call(this,desc),destroy=b.destroy;
-          b.destroy=function(){failureDestroyed++;return destroy.call(this);};
-          if(desc.usage&w.GPUBufferUsage.MAP_READ)b.mapAsync=async()=>{throw Error('Injected readback failure');};
-          return b;
-        };
-        let failed=false;
-        try{await api.captureParticles();}catch(error){failed=error.message==='Injected readback failure';}
-        dev.createBuffer=create;
-        const recovered=await api.captureParticles();
-        const typed=captured.positions instanceof w.Float32Array&&captured.radii instanceof w.Float32Array&&captured.colors instanceof w.Float32Array;
-        captured.positions[0]=99;
-        return {kind:captured.kind,count:captured.radii.length,typed,positions,appearance,unchanged,frozen,noDof,
-          unavailable,empty:empty.positions.length===0&&empty.radii.length===0&&empty.colors.length===0,
-          independent:recovered.positions[0]===data[0],successDestroyed,failureDestroyed,failed};
-      }finally{
-        dev.createBuffer=create;copy(backup,st.pbuf);backup.destroy();dev.queue.writeBuffer(st.ub,0,savedUniforms);
-        bind.call(w.__agP3,dev,P,st,false);st.ramp='';delete window.particleCaptureFixture;
-      }
-    });
-    assert.deepEqual(snapshotChecks,{kind:'particles',count:5001,typed:true,positions:true,appearance:true,unchanged:true,
-      frozen:true,noDof:true,unavailable:true,empty:true,independent:true,successDestroyed:2,failureDestroyed:2,failed:true},
-    'Frozen heads match GPU positions, uncapped lifetimes, HDR palette/source colours, brightness and sharp world radii; both readback paths clean up');
-    await page.evaluate(()=>pro.setSceneCamera({turn:0}));
     const before=await state();
     const pixels=()=>page.evaluate(()=>{const c=pro.engine('e').canvas,x=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return Array.from(x);});
     const image1=await pixels();

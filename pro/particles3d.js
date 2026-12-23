@@ -156,31 +156,21 @@ fn project3(x:vec3f)->vec3f{
   let z=dist-v.z;let scale=f/max(z,0.02);
   return vec3f(v.x*scale/u.asp+u.x6,v.y*scale+u.x7,z);
 }
-fn particleFade(p:Part3)->f32{
-  let age=1.0-p.data.x/max(p.data.y,0.001);
-  return smoothstep(0.0,0.06,age)*(1.0-smoothstep(0.55,1.0,age));
-}
-fn particleSharp(p:Part3,fade:f32,z:f32,dist:f32)->f32{
-  return max(0.2,u.psize*(0.55+0.65*fade)*(0.7+0.6*p.data.z)*dist/max(z,0.1));
-}
-fn particleEmission(p:Part3,fade:f32)->vec3f{
-  let age=1.0-p.data.x/max(p.data.y,0.001);let speed=length(p.vel.xyz);var t=p.data.w;
-  if(u.colorBy>0.5&&u.colorBy<1.5){t=age;}else if(u.colorBy>1.5){t=clamp(speed*0.45,0.0,1.0);}
-  let color=select(textureSampleLevel(rampT,smp,vec2f(t,0.5),0.0).rgb,p.color.rgb,u.emitColor>0.5&&p.color.a>0.5);
-  return color*u.pglow*fade*(0.45+0.55*clamp(speed,0.0,2.0))*(1.0+0.9*u.bass*u.bpun*u.response);
-}
-fn particleVertex(vi:u32,ii:u32,sharpOnly:bool)->VO3{
+fn particleVertex(vi:u32,ii:u32)->VO3{
   var o:VO3;o.pos=vec4f(2.0,2.0,0.0,1.0);o.uv=vec2f(0.0);o.col=vec3f(0.0);o.seg=0.0;o.depth=256.0;o.alpha=1.0;
   let p=parts[ii];if(p.data.x<=0.0){return o;}
   let segment=vi/6u;
   var head=p.pos.xyz;
   if(segment>1u){head=trailPoint(p.history[segment-2u]).xyz;}
   let q=project3(head);if(q.z<=0.05){return o;}
-  let fade=particleFade(p);
+  let age=1.0-p.data.x/max(p.data.y,0.001);let fade=smoothstep(0.0,0.06,age)*(1.0-smoothstep(0.55,1.0,age));
+  let speed=length(p.vel.xyz);var t=p.data.w;
+  if(u.colorBy>0.5&&u.colorBy<1.5){t=age;}else if(u.colorBy>1.5){t=clamp(speed*0.45,0.0,1.0);}
+  let color=select(textureSampleLevel(rampT,smp,vec2f(t,0.5),0.0).rgb,p.color.rgb,u.emitColor>0.5&&p.color.a>0.5);
   let dist=select(2.6*max(0.1,u.x4)/tan(0.4)/max(0.3,u.x3),controls.lens.x,controls.lens.x>0.0);
   o.depth=q.z-dist;
-  let sharp=particleSharp(p,fade,q.z,dist);
-  let blur=select(controls.lens.y*abs(o.depth-controls.lens.z)/max(q.z,0.1),0.0,sharpOnly);
+  let sharp=max(0.2,u.psize*(0.55+0.65*fade)*(0.7+0.6*p.data.z)*dist/max(q.z,0.1));
+  let blur=controls.lens.y*abs(o.depth-controls.lens.z)/max(q.z,0.1);
   let size=sqrt(sharp*sharp+blur*blur);
   let cr=corners3[vi%6u];var offset=cr;let dim=sharp*sharp/(size*size);o.uv=cr;
   if(segment>0u){
@@ -199,12 +189,12 @@ fn particleVertex(vi:u32,ii:u32,sharpOnly:bool)->VO3{
     o.alpha=min(u.x12,1.0)*(1.0-f32(segment-1u)/max(${BASE_TRAIL_POINTS}.0,segments))*0.7*min(1.0,len/size);
   }
   o.pos=vec4f(q.xy+offset*size*2.0/vec2f(u.ow,u.oh),0.0,1.0);
-  o.col=particleEmission(p,fade)*dim*o.alpha;
+  o.col=color*u.pglow*fade*dim*o.alpha*(0.45+0.55*clamp(speed,0.0,2.0))*(1.0+0.9*u.bass*u.bpun*u.response);
   return o;
 }
-@vertex fn pVS3(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->VO3{return particleVertex(vi,ii,false);}
+@vertex fn pVS3(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->VO3{return particleVertex(vi,ii);}
 @vertex fn pDepthVS3(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->VO3{
-  var o=particleVertex(vi,ii,false);o.pos.z=clamp(o.depth/512.0+0.5,0.0,0.99999994);return o;
+  var o=particleVertex(vi,ii);o.pos.z=clamp(o.depth/512.0+0.5,0.0,0.99999994);return o;
 }
 fn hidden(i:VO3)->bool{
   let xy=vec3f(i.pos.xy,1.0);
@@ -229,43 +219,8 @@ fn hidden(i:VO3)->bool{
 }
 `;
 
-const CAPTURE=DRAW+`
-struct ParticleSnapshot{positionRadius:vec4f,color:vec4f,tailVelocity:vec4f};
-@group(2) @binding(0) var<storage,read_write> snapshot:array<ParticleSnapshot>;
-@group(2) @binding(1) var<uniform> captureSegment:vec4u;
-@compute @workgroup_size(64) fn captureParticles(@builtin(global_invocation_id) id:vec3u){
-  let i=id.x;if(i>=arrayLength(&snapshot)){return;}
-  snapshot[i]=ParticleSnapshot(vec4f(0.0),vec4f(0.0),vec4f(0.0));
-  let p=parts[i];let q=project3(p.pos.xyz);let fade=particleFade(p);
-  if(p.data.x<=0.0||fade<=0.0){return;}
-  let f=max(0.1,u.x4)/tan(0.4);
-  let dist=select(2.6*f/max(0.3,u.x3),controls.lens.x,controls.lens.x>0.0);
-  let radius=particleSharp(p,fade,q.z,dist)*2.0*max(q.z,0.1)/(u.oh*f);
-  snapshot[i].positionRadius=vec4f(p.pos.xyz,radius);
-  snapshot[i].color=vec4f(particleEmission(p,fade),1.0);
-  snapshot[i].tailVelocity=vec4f(p.vel.xyz,0.0);
-  let segment=captureSegment.x;
-  if(segment>0u){
-    let point=trailPoint(p.history[segment-1u]);let segments=${trailSegments('u.x12')};
-    let fraction=clamp(segments-f32(segment-1u),0.0,1.0);
-    if(point.w==0.0||fraction<=0.0){snapshot[i].color.w=0.0;return;}
-    var head=p.pos.xyz;
-    if(segment>1u){head=trailPoint(p.history[segment-2u]).xyz;}
-    let tail=mix(head,point.xyz,fraction);
-    if(length(head-tail)<0.000001){snapshot[i].color.w=0.0;return;}
-    let a=project3(head);let b=project3(tail);
-    let len=length((a.xy-b.xy)*vec2f(u.ow,u.oh)*0.5);
-    let alpha=min(u.x12,1.0)*(1.0-f32(segment-1u)/max(${BASE_TRAIL_POINTS}.0,segments))*0.7*
-      min(1.0,len/particleSharp(p,fade,a.z,dist));
-    snapshot[i].positionRadius=vec4f(head,radius);
-    snapshot[i].color=vec4f(particleEmission(p,fade)*alpha,1.0);
-    snapshot[i].tailVelocity=vec4f(tail,1.0);
-  }
-}
-`;
-
 export function patchParticles3d(patch){
-  patch('var AG_SIM_BOIDS=AG_SIM_HEAD',`var AG_SIM_PART3D=AG_SIM_HEAD+${JSON.stringify(STEP)};\nvar AG_SIM_PREND3D=AG_SIM_HEAD+${JSON.stringify(DRAW)};\nvar AG_SIM_PCAPTURE3D=AG_SIM_HEAD+${JSON.stringify(CAPTURE)};\nvar AG_SIM_BOIDS=AG_SIM_HEAD`);
+  patch('var AG_SIM_BOIDS=AG_SIM_HEAD',`var AG_SIM_PART3D=AG_SIM_HEAD+${JSON.stringify(STEP)};\nvar AG_SIM_PREND3D=AG_SIM_HEAD+${JSON.stringify(DRAW)};\nvar AG_SIM_BOIDS=AG_SIM_HEAD`);
   patch("P.pStep=dev.createComputePipeline({layout:PL(L.part),compute:{module:mp,entryPoint:'pStep'}});",
     `P.pStep=dev.createComputePipeline({layout:PL(L.part),compute:{module:mp,entryPoint:'pStep'}});
     P.p3Extra=dev.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.COMPUTE|GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}},...Array.from({length:8},(_,i)=>({binding:i+1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'float'}})),...Array.from({length:2},(_,i)=>({binding:i+9,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:'float'}})),{binding:11,visibility:GPUShaderStage.COMPUTE,buffer:{type:'read-only-storage'}}]});
@@ -332,52 +287,7 @@ export function patchParticles3d(patch){
   patch("if((st.kind==='particles'||st.kind==='boids')&&sv.hdr&&!sv.ac){",
     "if((st.kind==='particles'||st.kind==='boids')&&!st.space3&&sv.hdr&&!sv.ac){");
   patch('kind:s.kind,q:s.q,grid:', 'kind:s.kind,dimensions:s.space3?3:2,sourcePoints:s.sourceCount||0,trailSegments:s.space3?Math.max(0,(s.trailVerts||6)/6-1):0,q:s.q,grid:');
-  patch('api.splat=function(){',`api.captureParticles=async function(){
-    var st=ST[simUid],dev=G.dev;
-    if(!dev||!G.P||G.status!=='ready'||!st||st.kind!=='particles'||!st.space3||!st.pbuf||!st.extra3||!st.pn)
-      throw Error('captureParticles requires an available, rendered 3D particle simulation');
-    var output,readback,parameters,size=st.pn*48;
-    try{
-      if(!G.P.pCapture3)G.P.pCapture3=dev.createComputePipeline({layout:'auto',compute:{module:dev.createShaderModule({label:'Frozen particles and trails',code:AG_SIM_PCAPTURE3D}),entryPoint:'captureParticles'}});
-      var pipeline=G.P.pCapture3;
-      output=dev.createBuffer({size:size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
-      readback=dev.createBuffer({size:size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-      parameters=dev.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      var groups=[
-        dev.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:st.ub}},{binding:1,resource:G.smp},{binding:2,resource:{buffer:st.pbuf}},{binding:3,resource:st.rampV}]}),
-        dev.createBindGroup({layout:pipeline.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:st.extra3.buffer}}]}),
-        dev.createBindGroup({layout:pipeline.getBindGroupLayout(2),entries:[{binding:0,resource:{buffer:output}},{binding:1,resource:{buffer:parameters}}]})
-      ],segments=Math.max(0,(st.trailVerts||6)/6-1),chunks=[],trailCount=0,positions,radii,colors,velocities;
-      for(var segment=0;segment<=segments;segment++){
-        dev.queue.writeBuffer(parameters,0,new Uint32Array([segment,0,0,0]));
-        var encoder=dev.createCommandEncoder(),pass=encoder.beginComputePass();
-        pass.setPipeline(pipeline);groups.forEach(function(group,i){pass.setBindGroup(i,group)});
-        pass.dispatchWorkgroups(Math.ceil(st.pn/64));pass.end();
-        encoder.copyBufferToBuffer(output,0,readback,0,size);dev.queue.submit([encoder.finish()]);
-        await readback.mapAsync(GPUMapMode.READ);
-        var data=new Float32Array(readback.getMappedRange()),count=0;
-        for(var i=0;i<data.length;i+=12)if(data[i+7]>0)count++;
-        if(segment===0){
-          positions=new Float32Array(count*3);radii=new Float32Array(count);colors=new Float32Array(count*3);velocities=new Float32Array(count*3);
-          for(var i=0,j=0;i<data.length;i+=12)if(data[i+7]>0){
-            positions.set(data.subarray(i,i+3),j*3);radii[j]=data[i+3];colors.set(data.subarray(i+4,i+7),j*3);velocities.set(data.subarray(i+8,i+11),j*3);j++;
-          }
-        }else{
-          var chunk=new Float32Array(count*10);
-          for(var i=0,j=0;i<data.length;i+=12)if(data[i+7]>0){
-            chunk.set(data.subarray(i,i+3),j);chunk.set(data.subarray(i+8,i+11),j+3);chunk[j+6]=data[i+3];
-            chunk.set(data.subarray(i+4,i+7),j+7);j+=10;
-          }
-          chunks.push(chunk);trailCount+=count;
-        }
-        readback.unmap();
-      }
-      var trails=new Float32Array(trailCount*10),offset=0;
-      for(var chunk of chunks){trails.set(chunk,offset);offset+=chunk.length;}
-      return {kind:'particles',positions:positions,radii:radii,colors:colors,velocities:velocities,trails:trails};
-    }finally{if(readback)readback.destroy();if(output)output.destroy();if(parameters)parameters.destroy();}
-  };
-  api.particleState=async function(all=false){
+  patch('api.splat=function(){',`api.particleState=async function(all=false){
     var st=ST[simUid];if(!st||st.kind!=='particles')return null;
     var count=all?st.pn:Math.min(st.pn,4096),stride=st.space3?${PARTICLE_BYTES}:48,size=count*stride,dev=G.dev,b=dev.createBuffer({size:size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
     try{var enc=dev.createCommandEncoder();enc.copyBufferToBuffer(st.pbuf,0,b,0,size);dev.queue.submit([enc.finish()]);await b.mapAsync(GPUMapMode.READ);

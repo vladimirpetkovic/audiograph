@@ -5,45 +5,6 @@ server or at `/audiograph/pro/`. The regular app at `../index.html` stays unchan
 and is the engine. There is no build step and nothing to install; it uses no CDN,
 uploads or remote services.
 
-**Scene settings → Output → Render still** opens an experimental, local
-WebGPU path-traced snapshot of Normal 3D Objects, solid Cloners, live 3D particle
-heads and the shared ground. It uses the scene camera, imported PBR textures,
-HDR/EXR environment and the first mesh's key light. Set 16, 64 or 256 samples,
-adjust lens depth of field up to **1000**, then **Save PNG**. **Focus distance**
-is in scene units and bounded to the active objects; click a surface in the
-still preview to focus it directly. Empty clicks and camera drags do not pick focus.
-Drag the still viewport to orbit, Shift/right-drag
-to pan, and scroll or pinch to zoom; **Reset view** restores the starting camera.
-Camera movement uses a real-time preview; releasing the drag restarts tracing.
-Scroll and pinch restart tracing when the gesture stops.
-Camera edits stay local to the still. Closing restores
-playback without changing the scene.
-
-Connected scene-wide Bloom, Blur, Lens, Kaleido, Fracture, Trails, colour adjustment,
-LUTs and Shader nodes are applied after tracing and included in the PNG.
-Put the effects after the scene's Merge;
-different effect stacks on separate object branches or 3D layers are reported
-instead of being applied to the wrong objects. Trails reuse frozen live history
-without accumulating again for each traced sample. Captured screen-space trails
-are used only with their original camera and lens; moving the camera or changing
-focus or depth of field recomputes effects without the old overlay. Restoring
-the original view and lens restores its matching history. Disconnected and bypassed
-effects are excluded.
-
-Particles use their current GPU positions, size, palette and emissive brightness,
-without advancing the simulation. The still uses small emissive octahedra for
-particle heads, not their raster trails or fluid volumes. The snapshot also
-excludes 2D layers, compositing masks/blends, haze and native motion blur; normal
-playback and video export are unchanged. There is no fixed scene triangle limit;
-each particle head uses eight. Large scenes take longer and need more GPU memory.
-The pinned MIT-licensed
-`three-gpu-pathtracer` WebGPU backend is experimental; its dependencies and licenses
-are bundled in `vendor/pathtracer.*`, with the reproducible vendor build in
-`tools/pathtracer/` (`npm ci && npm run build` in that directory).
-
-Scene settings has separate **DoF** and **Motion blur** toggles for live rendering.
-Each highlighted toggle enables its effect without changing the camera's lens values.
-
 ## How it works
 
 Every **layer** is a graph that ends in an **Output**. Layers stack in the preview,

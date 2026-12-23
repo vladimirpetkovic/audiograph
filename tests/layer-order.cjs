@@ -61,7 +61,7 @@ const { open } = require('./audio-common.cjs');
     assert.equal(await page.evaluate(() => layoutMode), L3);
 
     if (L3 === 'concentric') {
-      // Old Sine layers become Linear without recreating the removed wave appearance.
+      // Old saves, links and the built-in Waves preset with a Sine layer load as Linear + Wave deformer.
       const m = await page.evaluate(() => {
         const st = getState(); st.stackLayouts = [{ layout: 'sine', opacity: 100, params: Object.assign(getDefaultLayerParams(), { pSineAmp: 80, _wave: 0 }) }]; st.activeLayerIdx = 0;
         applyState(st); const a = { layout: layoutMode, wave: stackLayouts[0].params._wave };
@@ -71,7 +71,7 @@ const { open } = require('./audio-common.cjs');
         a.button = !![...document.querySelectorAll('.mbtn')].find(b => b.textContent.trim() === 'Sine');
         return a;
       });
-      assert.deepEqual(m, { layout: 'linear', wave: 0, legacy: 'linear', waves: m.waves, morph: 'linear', button: false });
+      assert.deepEqual(m, { layout: 'linear', wave: 52, legacy: 'linear', waves: m.waves, morph: 'linear', button: false });
       assert.ok(!m.waves.includes('sine'), 'Waves preset has no Sine layer: ' + m.waves);
     }
 

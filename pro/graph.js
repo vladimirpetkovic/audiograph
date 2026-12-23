@@ -4,7 +4,7 @@ import {ATTRACTOR_LIST} from './attractors.js';
 import {EPI_LIST,POLAR_LIST,CA_LIST,SCOPE_LIST,LINE_STYLES,CELL_SHAPES} from './mathviz.js';
 import {cleanMapping,depthSurface,MAX_SURFACES} from './mapping.js';
 import {SHADER_EXAMPLES,SHADER_DEFAULT,parseKnobs,knobDefault} from './shaderfx.js';
-import {TEMPLATE_NAMES,TEMPLATE_BY_NAME} from './morph.js';
+import {TEMPLATE_NAMES} from './morph.js';
 import {legacyPosition} from './object-transform.js';
 import {wander} from './wander.js';
 import {cleanControlAuto,FOCAL_LENGTHS} from './knob-auto.js';
@@ -13,13 +13,13 @@ import {CAMERA_MOTIONS} from './camera.js';
 import {withMaterials} from './model-materials.js';
 import {cleanDepth} from './depth.js';
 export const MODES = {
-  waveform2d: [['linear','Linear'],['circle','Circle'],['concentric','Concentric'],['spiral','Spiral'],['phyllotaxis','Phyllotaxis'],['fractal','Fractal'],['growth','Growth'],['sacred','Sacred'],['water','Water'],['graph','Graph'],['lissajous','Harmonic'],['scatter','Scatter'],['custom','Math']],
+  waveform2d: [['linear','Linear'],['circle','Circle'],['concentric','Concentric'],['spiral','Spiral'],['phyllotaxis','Phyllotaxis'],['fractal','Fractal'],['growth','Growth'],['sacred','Sacred'],['water','Water'],['graph','Graph'],['lissajous','Harmonic'],['scatter','Scatter'],['sine','Sine'],['custom','Math']],
   waveform3d: [['sphere','Sphere'],['cube','Cube'],['torus','Torus'],['cylinder','Cylinder'],['cone','Cone'],['ico','Icosphere'],['pyramid','Pyramid'],['frame','Frame'],['knot','Knot'],['tetrahedron','Tetrahedron'],['dna','DNA'],['terrain','Terrain'],['text3d','3D text'],['model','3D model']],
   gpuParticles: [['simparticles','Particles'],['simfluid','Fluid'],['simfluid3d','3D Fluid'],['simsmoke','Smoke'],['simsand','Granular Sand']]
 };
 // Retired modes: still load and render in old scenes, but are no longer offered.
 // Library groups for each waveform mode (Waveforms lists every mode as its own entry).
-export const MODE_GROUPS={waveform2d:{linear:'Classic',circle:'Classic',concentric:'Classic',spiral:'Classic',phyllotaxis:'Organic',growth:'Organic',water:'Organic',scatter:'Organic',fractal:'Math',sacred:'Math',lissajous:'Math',custom:'Math',graph:'Tech'}};
+export const MODE_GROUPS={waveform2d:{linear:'Classic',circle:'Classic',concentric:'Classic',spiral:'Classic',sine:'Classic',phyllotaxis:'Organic',growth:'Organic',water:'Organic',scatter:'Organic',fractal:'Math',sacred:'Math',lissajous:'Math',custom:'Math',graph:'Tech'}};
 export const HIDDEN_MODES=new Set(['lissajous','simsand']);
 export const emitterNames = {...Object.fromEntries(Object.values(MODES).flat()),simcloner:'Cloner'};
 
@@ -238,8 +238,7 @@ export const TYPES = {
   // Waveforms and Emitters (particles)
   templateMorph:{category:'composite',group:'Templates',label:'Preset Morph',engine:true,description:'Blend original Audiograph templates: matching layouts interpolate; different layouts crossfade. Audio drives the full stack; its finished image feeds palettes, post effects and Output.',
     inputs:{audio:'audio',drive:'number'},outputs:{image:'image'},props:{
-    // Keep saved morphs valid; the inspector offers only active TEMPLATE_NAMES.
-    from:pick('From',TEMPLATE_NAMES[0],[...TEMPLATE_BY_NAME.keys()],{noPort:true}),to:pick('To',TEMPLATE_NAMES[1],[...TEMPLATE_BY_NAME.keys()],{noPort:true}),
+    from:pick('From',TEMPLATE_NAMES[0],TEMPLATE_NAMES,{noPort:true}),to:pick('To',TEMPLATE_NAMES[1],TEMPLATE_NAMES,{noPort:true}),
     mix:n('Morph',0,0,100,1,{unit:'%'}),...COMP_PROPS}},
   attractor:{category:'waveforms',group:'Math',label:'Strange Attractor',description:'Thousands of points flowing through a chaotic 3D system (Lorenz, Aizawa, Thomas, Halvorsen, Dadras, Rössler), drawn as glowing trails. A band of the sound morphs the equations (the HUD prints them live), loudness speeds the flow and spin, each beat kicks the points outward and the attractor pulls them back. Probes follow single points with their x, y, z. White: wire a Palette after it for colour.',
     inputs:{audio:'audio'},outputs:{image:'image'},props:{
@@ -373,7 +372,6 @@ export const TYPES = {
     rotX:G('Rotation',C3('X',0,0,180,'pG3RndRX',5)),rotY:G('Rotation',C3('Y',0,0,180,'pG3RndRY',5)),rotZ:G('Rotation',C3('Z',0,0,180,'pG3RndRZ',5)),
     posX:G('Position',C3('X',0,0,300,'pG3RndPosX',5)),posY:G('Position',C3('Y',0,0,300,'pG3RndPosY',5)),posZ:G('Position',C3('Z',0,0,300,'pG3RndPosZ',5))}),
   links:C3D('Effectors','Links','Connect each clone to its nearest neighbours with glowing lines: how many, how far, how thick, how bright and how much they pulse. Their colour is Material › Edges.',{
-    style:C3P('Line style','solid',LINE_STYLES,'g3LinkStyle'),
     links:C3('Links per clone',3,0,8,'pG3Links'),distance:C3('Distance',150,20,400,'pG3LinkDist',5),
     width:C3('Width',1.2,.2,8,'pG3LinkW',.1),glow:C3('Glow',80,0,200,'pG3LinkA',5),pulse:C3('Sound pulse',100,0,100,'pG3LinkPulse',5)}),
   material:C3D('Look','Material','Surface of the clones: shading, gloss, metal, glow and colour.',{
@@ -578,9 +576,6 @@ export const EQ_KEYS=['eq32','eq64','eq125','eq250','eq500','eq1k','eq2k','eq4k'
 for(const type of ['waveform3d','cloner'])TYPES[type].props.scale=G('Transforms',n('Uniform scale',100,1,1600,1,{unit:'%'}));
 export const EQ_HZ=[32,64,125,250,500,1000,2000,4000,8000,16000];
 
-TYPES.waveform3d.props.height={...GEO_PROPS.height,value:400,max:5000};
-TYPES.waveform3d.props.thick={...GEO_PROPS.thick,value:5};
-
 // Every numeric property (unless noPort) can be driven by a number wire on an input port of the same name.
 TYPES.camera3d.retired=true;
 export function inputsOf(type){
@@ -626,8 +621,7 @@ const CLONE_SHAPES=new Set(PRIMITIVES.map(p=>p[0]));
 let textMesher=null;export const setTextMesher=fn=>{textMesher=fn;};
 export const textMesh=p=>textMesher?.(p.words??'SOUND',p.font3d??'Impact',p.depth??30)||null;
 export function objectOf(p,modelMesh){
-  const prim={shape:p.mode,size:p.size,detail:p.detail,stretchX:p.stretchX,stretchY:p.stretchY,stretchZ:p.stretchZ,prim:true,
-    position:['X','Y','Z'].map(a=>p['move'+a]||0),rotation:[p.tilt||0,p.turn||0,-(p.rotation||0)]};
+  const prim={shape:p.mode,size:p.size,detail:p.detail,stretchX:p.stretchX,stretchY:p.stretchY,stretchZ:p.stretchZ,prim:true};
   if(p.mode==='model')return {...prim,prim:false,mesh:withMaterials(modelMesh,p.modelMaterials!=='palette')||'knot'};
   if(p.mode==='text3d')return {...prim,prim:false,mesh:textMesh(p)?.norm||'knot'};
   if(CLONE_SHAPES.has(p.mode))return prim;
@@ -662,7 +656,6 @@ export const WATER_HEIGHT=10;
 export function defaults(type){return Object.fromEntries(Object.entries(TYPES[type].props).map(([k,v])=>[k,clone(v.value)]));}
 export function node(type,x=40,y=50,props={}) {
   if (!Object.hasOwn(TYPES,type)) throw Error('Unknown node type');
-  if(type==='waveform2d'&&props.mode==='sine')throw Error('The Sine visual has been removed');
   const p={...defaults(type),...props};
   if(type==='waveform2d'&&p.mode==='water'&&props.height===undefined)p.height=WATER_HEIGHT;
   return {id:uid(),type,x,y,props:type==='palette'?legacyPalette(p):p};
@@ -822,7 +815,7 @@ const V2_MODE={...Object.fromEntries(Object.entries(MODES).flatMap(([type,list])
   simboids:{type:'gpuParticles',props:{mode:'simparticles'}},simferro:{type:'gpuParticles',props:{mode:'simfluid'}},
   text:{type:'text',props:{}},object:{type:'object',props:{render:'mesh'}},simsplat:{type:'splat',props:{}},simcloner:{type:'gpuParticles',props:{mode:'simcloner'}}};
 function migrate(raw){
-  if(raw.version===VERSION&&Array.isArray(raw.layers)&&!raw.layers.some(g=>Array.isArray(g?.nodes)&&g.nodes.some(n=>n?.type==='camera3d'||n?.type==='waveform2d'&&n.props?.mode==='sine')))return raw;
+  if(raw.version===VERSION&&Array.isArray(raw.layers)&&!raw.layers.some(g=>Array.isArray(g?.nodes)&&g.nodes.some(n=>n?.type==='camera3d')))return raw;
   const out=clone(raw);
   for(const g of out.layers||[]){
     const nodes=Array.isArray(g?.nodes)?g.nodes:[],edges=Array.isArray(g?.edges)?g.edges:[],emitters=new Set(nodes.filter(n=>n?.type==='emitter').map(n=>n.id));
@@ -832,9 +825,6 @@ function migrate(raw){
       if(g.blend===undefined)g.blend='source-over';
     }
     for(const nd of nodes){
-      if(['waveform2d','emitter'].includes(nd?.type)&&nd.props?.mode==='sine'){
-        nd.props.mode='linear';if(g.name==='Sine')g.name='Linear';
-      }
       if(nd?.type!=='emitter'||!nd.props)continue;
       const to=V2_MODE[nd.props.mode];if(!to)throw Error('Unknown emitter type '+String(nd.props.mode).slice(0,30));
       const props={...nd.props,...to.props},chips={...(props.chips||{})};
@@ -1102,8 +1092,8 @@ export function cleanView(v){
 export const OUTPUT_SIZES=[540,720,1080,1440,2160];
 export const VIDEO_QUALITIES=['standard','high','max'];
 export const LIVE_FRAME_RATES=[15,24,30];
-export const SIM_QUALITIES=[['node','Node'],['low','Low'],['med','Medium'],['high','High'],['ultra','Ultra']];
-export const SCENE_PERFORMANCE={fps:30,simulation:'node',dof:true,motionBlur:true};
+export const SIM_QUALITIES=[['node','Use node settings'],['low','Low'],['med','Medium'],['high','High'],['ultra','Ultra']];
+export const SCENE_PERFORMANCE={fps:30,simulation:'node',lensEffects:true};
 export const SCENE_CAMERA_PROPS={
   ...Object.fromEntries(['turn','tilt','zoom','focal','dof','focus','blur'].map(k=>[k,TYPES.camera3d.props[k]])),
   zoom:n('Zoom',8,.01,300,.01,{unit:'%'}),
@@ -1112,7 +1102,7 @@ export const SCENE_CAMERA_PROPS={
   px:n('Pan X',0,-4,4,.01),py:n('Pan Y',0,-4,4,.01)
 };
 export const SCENE_CAMERA=Object.fromEntries(Object.entries(SCENE_CAMERA_PROPS).map(([k,s])=>[k,clone(s.value)]));
-export const SCENE_GROUND={enabled:true,visible:true,shadows:true,shape:'square',color:'#000000',reflection:0,metallic:0,fade:70,height:-1.2,size:20,restart:30};
+export const SCENE_GROUND={enabled:true,visible:true,shadows:true,shape:'square',color:'#000000',height:-1.2,size:20,restart:30};
 export const SCENE_LIGHTING={shadows:true,ambientOcclusion:false,aoStrength:60,aoRadius:1,depthHaze:false,hazeStrength:60,hazeStart:3,hazeEnd:20,hazeColor:'#aeb0b3'};
 export const SCENE_DEFAULTS={background:'#000000',camera:SCENE_CAMERA,ground:SCENE_GROUND,lighting:SCENE_LIGHTING,environment:null};
 function cleanSceneSettings(s){
@@ -1133,9 +1123,7 @@ function cleanSceneSettings(s){
     const g={...SCENE_GROUND,...s.ground};
     if(!s.ground||typeof s.ground!=='object'||Array.isArray(s.ground)||typeof g.enabled!=='boolean'||typeof g.visible!=='boolean'||typeof g.shadows!=='boolean')throw Error('Invalid scene ground');
     if(!['square','circle'].includes(g.shape))throw Error('Invalid ground shape');
-    out.ground={enabled:g.enabled,visible:g.visible,shadows:g.shadows,shape:g.shape,color:cleanProp(color('Ground colour',SCENE_GROUND.color),g.color,'Ground colour'),
-      reflection:finite(g.reflection,0,100,'Ground reflection'),metallic:finite(g.metallic,0,100,'Ground metallic'),fade:finite(g.fade,0,100,'Ground fade'),
-      height:finite(g.height,-100,100,'Ground height'),size:finite(g.size,.2,200,'Ground size'),restart:finite(g.restart,0,120,'Rigid body restart')};
+    out.ground={enabled:g.enabled,visible:g.visible,shadows:g.shadows,shape:g.shape,color:cleanProp(color('Ground colour',SCENE_GROUND.color),g.color,'Ground colour'),height:finite(g.height,-100,100,'Ground height'),size:finite(g.size,.2,200,'Ground size'),restart:finite(g.restart,0,120,'Rigid body restart')};
   }
   if(s.environment!==undefined){
     const e=s.environment;
@@ -1160,13 +1148,9 @@ function cleanSceneSettings(s){
   if(s.performance!==undefined){
     const p=s.performance;
     if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Invalid scene performance settings');
-    const {fps,simulation}={...SCENE_PERFORMANCE,...p},
-      dof=p.dof===undefined?(p.lensEffects??SCENE_PERFORMANCE.dof):p.dof,
-      motionBlur=p.motionBlur===undefined?(p.lensEffects??SCENE_PERFORMANCE.motionBlur):p.motionBlur;
-    if(!LIVE_FRAME_RATES.includes(fps)||!SIM_QUALITIES.some(([key])=>key===simulation)||
-      typeof dof!=='boolean'||typeof motionBlur!=='boolean'||
-      p.lensEffects!==undefined&&typeof p.lensEffects!=='boolean')throw Error('Invalid scene performance settings');
-    out.performance={fps,simulation,dof,motionBlur};
+    const {fps,simulation,lensEffects}={...SCENE_PERFORMANCE,...p};
+    if(!LIVE_FRAME_RATES.includes(fps)||!SIM_QUALITIES.some(([key])=>key===simulation)||typeof lensEffects!=='boolean')throw Error('Invalid scene performance settings');
+    out.performance={fps,simulation,lensEffects};
   }
   if(s.camera!==undefined){
     if(s.camera!==null){

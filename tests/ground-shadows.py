@@ -94,39 +94,6 @@ with sync_playwright() as p:
         assert green["rgb"][1] > green["rgb"][0]*2
         assert sum(black["rgb"]) < min(sum(red["rgb"]), sum(green["rgb"]))*.3
         page.get_by_label("Ground colour", exact=True).evaluate("e=>{e.value='#aaaaaa';e.dispatchEvent(new Event('change',{bubbles:true}));}")
-        def ground_knob(key, value):
-            page.locator(f'#properties input[data-property="scene:ground:{key}"]').evaluate("""(e,value)=>{
-              e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
-            }""", value)
-            page.wait_for_timeout(300)
-
-        def ground_pixels():
-            return page.evaluate("""()=>{
-              const c=pro.engine('__ground').canvas,d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-              let sum=0,alpha=0,count=0;
-              for(let i=0;i<d.length;i+=4){if(d[i+3]>10)count++;sum+=(d[i]+d[i+1]+d[i+2])*d[i+3]/255;alpha+=d[i+3];}
-              return {sum,alpha,count};
-            }""")
-
-        ground_knob("reflection", 0)
-        matte = ground_pixels()
-        ground_knob("reflection", 100)
-        reflective = ground_pixels()
-        assert abs(matte["sum"]-reflective["sum"]) > 1000, (matte, reflective)
-        ground_knob("metallic", 100)
-        metallic = ground_pixels()
-        assert abs(reflective["sum"]-metallic["sum"]) > 1000, (reflective, metallic)
-        for shape in ["square", "circle"]:
-            page.get_by_label("Ground type", exact=True).locator(f'button[data-value="{shape}"]').click()
-            ground_knob("fade", 0)
-            hard = ground_pixels()
-            ground_knob("fade", 100)
-            soft = ground_pixels()
-            assert hard["alpha"] > soft["alpha"]*1.1 and hard["count"] > soft["count"], (shape, hard, soft)
-        page.get_by_label("Ground type", exact=True).locator('button[data-value="square"]').click()
-        ground_knob("reflection", 0)
-        ground_knob("metallic", 0)
-        ground_knob("fade", 70)
         shadow_pixels = {}
         for enabled in ["true", "false"]:
             page.get_by_label("Shadows", exact=True).locator(f'button[data-value="{enabled}"]').click()

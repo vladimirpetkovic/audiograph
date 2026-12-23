@@ -228,7 +228,6 @@ body.tour-loading,body.tour-loading *{cursor:progress!important}
 .insp-section>.chips+.chips,.insp-section>.prop-row+.prop-row,.insp-section>.knob-grid+.prop-row,.insp-section>.prop-row+.knob-grid{margin-top:8px}
 .chips+.knob-grid,.insp-section:has(>.chips)+.insp-section:has(>.knob-grid){margin-top:16px}
 .insp-section>.prop-row+.knob-grid{margin-top:16px}
-.object-transforms>.prop-row+.insp-section{margin-top:16px}
 .insp-note{font-size:.58rem;color:var(--tx3);line-height:1.55}
 .insp-section>*+.insp-note{margin-top:8px}
 .insp-actions{display:flex;flex-wrap:wrap;gap:6px}
@@ -495,19 +494,6 @@ body:not(.ws-studio) .studio-only,body:not(.ws-studio) #selectionHint{display:no
 .ag-dialog::backdrop{background:#000b;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .ag-dialog h2{font:600 .85rem/1 var(--sans);letter-spacing:.15em;text-transform:uppercase;color:#fff;margin-bottom:14px}
 .ag-dialog>.btn{margin-top:18px}
-.ag-dialog.pathtrace-dialog{max-width:1000px}
-.pathtrace-dialog h2{letter-spacing:normal;text-transform:none}
-.pathtrace-image canvas{display:block;width:100%;height:auto;max-height:58vh;object-fit:contain}
-.pathtrace-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}
-.pathtrace-controls>.prop-row{min-width:190px}
-.pathtrace-lens-control{display:flex;align-items:center;gap:8px}
-.pathtrace-lens-control input[type=range]{width:140px;min-width:60px;flex:1}
-.pathtrace-lens-control input[type=number]{width:76px}
-.pathtrace-dialog .error{color:var(--hot)}
-.scene-inspector .scene-render-still{margin:16px 0 6px}
-.scene-inspector .chips.option-grid:has(>.mbtn:nth-child(5):last-child){grid-template-columns:repeat(6,minmax(0,1fr))}
-.scene-inspector .chips.option-grid:has(>.mbtn:nth-child(5):last-child)>.mbtn{grid-column:span 2}
-.scene-inspector .chips.option-grid:has(>.mbtn:nth-child(5):last-child)>.mbtn:nth-last-child(-n+2){grid-column:span 3}
 .ag-dialog .insp-section{margin-top:12px}
 .ag-dialog .insp-note+.insp-note{margin-top:6px}
 .ag-dialog.depth-dialog{max-width:960px;max-height:calc(85dvh / var(--uiz));padding:16px}

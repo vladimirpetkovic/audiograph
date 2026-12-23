@@ -1,21 +1,6 @@
 const assert=require('node:assert/strict');
 (async()=>{
-  const {rotatePoint,poseMatrix,poseDelta,transformView,projectPoint,legacyPosition,soundTransform,transformCloneGeometry}=await import('../pro/object-transform.js');
-  const vertex=new Float32Array([1,2,3, .2,.3,.4, 0,1,0, 0,1,0, 1,0,1,.25]),
-    sourcePose={scale:[2,.5,3],rotation:[23,-37,61],position:[.4,-.2,.7]},
-    clone=transformCloneGeometry(vertex,sourcePose);
-  for(const offset of [0,3]){
-    const expected=rotatePoint(Array.from(vertex.slice(offset,offset+3),(v,i)=>v*sourcePose.scale[i]),sourcePose.rotation);
-    expected.forEach((v,i)=>assert.ok(Math.abs(clone[offset+i]-v-sourcePose.position[i])<1e-6,'Source scale, rotation and move precede clone transforms'));
-  }
-  const expectedNormal=rotatePoint([0,1,0],sourcePose.rotation);
-  for(const offset of [6,9])expectedNormal.forEach((v,i)=>assert.ok(Math.abs(clone[offset+i]-v)<1e-6,'Both native normal attributes follow source rotation'));
-  assert.deepEqual([...clone.slice(12)],[...vertex.slice(12)],'Face IDs and edge masks survive source transforms');
-  assert.equal(vertex[0],1,'Transforming an input does not mutate shared geometry');
-  const slanted=new Float32Array(vertex);slanted.set([Math.SQRT1_2,Math.SQRT1_2,0],6);
-  const transformedNormal=transformCloneGeometry(slanted,sourcePose).slice(6,9),
-    transformedTangent=rotatePoint([2,-.5,0],sourcePose.rotation);
-  assert.ok(Math.abs(transformedTangent.reduce((sum,v,i)=>sum+v*transformedNormal[i],0))<1e-6,'Source normals use inverse-transpose scaling');
+  const {rotatePoint,poseMatrix,poseDelta,transformView,projectPoint,legacyPosition,soundTransform}=await import('../pro/object-transform.js');
   const angles=[23,-37,61],position=[.2,-.4,.8],point=[.7,.3,-.5];
   const restored=rotatePoint(rotatePoint(point,angles),angles,true);
   restored.forEach((v,i)=>assert.ok(Math.abs(v-point[i])<1e-12));
@@ -73,10 +58,7 @@ const assert=require('node:assert/strict');
   const animated=soundTransform(pose,{pG3ScX:80,pG3ScY:25,pG3ScZ:-40,pG3EfRX:37,pG3EfRY:-19,pG3EfRZ:22},.6,1),
     tangent=apply(animated.matrix,rotatePoint([1,0,0],angles)),normal=apply(animated.normals,rotatePoint([0,1,0],angles));
   assert.ok(Math.abs(tangent.reduce((sum,v,i)=>sum+v*normal[i],0))<1e-12,'Nonuniform sound scaling keeps transformed normals perpendicular');
-  const {validate,VERSION,node,objectOf}=await import('../pro/graph.js');
-  const source=node('waveform3d');Object.assign(source.props,{tilt:23,turn:-37,rotation:61,moveX:.4,moveY:-.2,moveZ:.7});
-  assert.deepEqual(objectOf(source.props).rotation,[23,-37,-61],'Object output preserves native rotation signs');
-  assert.deepEqual(objectOf(source.props).position,[.4,-.2,.7],'Object output carries local translation');
+  const {validate,VERSION,node}=await import('../pro/graph.js');
   const random=node('randomEffector');
   assert.deepEqual(['rotX','rotY','rotZ'].map(k=>random.props[k]),[0,0,0],'New Random Effectors do not rotate clones by default');
   const old={format:'audiograph-pro',version:19,settings:{camera:{zoom:55,turn:25,tilt:18}},layers:[{id:'l',name:'Transform',visible:true,opacity:1,blend:'source-over',nodes:[

@@ -30,7 +30,7 @@ function scaleOf(data,i,u){
     axes[j]*=Math.exp(amount*1.6*(2*random(i,k,Math.round(u[75]))/4294967295-1));
   return axes;
 }
-export function instanceMapper(data,i,u,map){
+function instanceMapper(data,i,u,map){
   const o=i*12,axes=scaleOf(data,i,u),anchor=u[195]*.7;
   const rotation=new Quaternion().setFromEuler(...data.subarray(o+4,o+7),'ZXY');
   return (x,y,z)=>{

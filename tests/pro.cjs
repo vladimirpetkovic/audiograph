@@ -470,9 +470,9 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     for(const t of await page.evaluate(()=>pro.templates)){
       await pickTpl(t);await lit(.05,25000).catch(async()=>assert.fail(`${t}: ${JSON.stringify(await page.evaluate(()=>pro.stats().errors))}`));
     }
-    {const t=await page.evaluate(()=>[['Zodiac','Cell','Cloned'].some(name=>pro.templates.includes(name)),[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)]);
-     assert.equal(t[0],false,'Retired scenes are not offered as templates');assert.deepEqual(t[1],['Audiograph presets'],'Only Audiograph presets until a user template is saved');}
-    await page.evaluate(()=>pro.loadTemplate('Cloned'));await lit(.05,25000);assert.ok((await layer0()).nodes.some(n=>n.type==='cloner'&&n.props.layout==='network'),'Legacy Cloned scene remains loadable');
+    {const t=await page.evaluate(()=>[pro.templates.includes('Cloned'),[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)]);
+     assert.ok(t[0],'The Cloned scene is a template');assert.deepEqual(t[1],['Audiograph presets'],'Only Audiograph presets until a user template is saved');}
+    await pickTpl('Cloned');await lit(.05,25000);assert.ok((await layer0()).nodes.some(n=>n.type==='cloner'&&n.props.layout==='network'),'Cloned scene loads');
     {const r=await page.evaluate(async()=>{const L=pro.getProject().layers[0],lk=L.nodes.find(n=>n.type==='links'),cl=L.nodes.find(n=>n.type==='cloner');
        pro.select(lk.id);const knobs=[...document.querySelectorAll('#properties [data-property]')].map(k=>k.dataset.property);
        const P=pro.getProject();P.layers[0].nodes.find(n=>n.id===lk.id).props.width=4.5;pro.importProject(P,'links');await new Promise(r=>setTimeout(r,1200));
@@ -769,18 +769,14 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     const [sceneDownload]=await Promise.all([page.waitForEvent('download'),page.locator('#save').selectOption('scene')]);
     // Save as template: it appears under User templates and loads back.
     {page.once('dialog',d=>d.accept('My look'));await page.locator('#save').selectOption('template');
-     await page.locator('#templateMenu [data-value="user:My look"]').waitFor({state:'attached'});
      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#templateMenu .tpl-group-label')].map(g=>g.textContent)),['User templates','Audiograph presets'],'User templates group appears');
      const mine=await project();await page.evaluate(()=>pro.loadTemplate('Ink'));await page.locator('#templates').click();await page.locator('#templateMenu .tpl-row[data-value="user:My look"] .tpl-name').click();
      assert.deepEqual((await project()).layers.map(l=>l.nodes.length),mine.layers.map(l=>l.nodes.length),'A user template loads back');
      page.once('dialog',d=>d.accept('My look'));await page.locator('#save').selectOption('remove');
-     await page.locator('#templateMenu [data-value="user:My look"]').waitFor({state:'detached'});
      assert.ok(!(await page.evaluate(()=>!!document.querySelector('#templateMenu [data-value="user:My look"]'))),'A user template can be removed');
      page.once('dialog',d=>d.accept('Gone soon'));await page.locator('#save').selectOption('template');
-     await page.locator('#templateMenu [data-value="user:Gone soon"]').waitFor({state:'attached'});
      await page.locator('#templates').click();page.once('dialog',d=>d.accept());await page.locator('#templateMenu .tpl-row[data-value="user:Gone soon"] .tpl-x').click();
-     await page.locator('#templateMenu [data-value="user:Gone soon"]').waitFor({state:'detached'});
-     assert.ok(await page.evaluate(async()=>{const {loadUserTemplates}=await import('./template-store.js');return !('Gone soon' in await loadUserTemplates());}),'The × deletes a user template');
+     assert.ok(!(await page.evaluate(()=>!!document.querySelector('#templateMenu [data-value="user:Gone soon"]')||'Gone soon' in JSON.parse(localStorage.getItem('audiograph-pro-user-templates')||'{}'))),'The × deletes a user template');
      await page.keyboard.press('Escape');}
     await sceneDownload.path();const saved=await project();
     await page.evaluate(()=>pro.loadTemplate('Ink'));const ink=(await project()).layers.map(l=>l.name);await page.locator('#reset').click();

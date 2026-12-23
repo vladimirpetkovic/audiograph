@@ -58,18 +58,11 @@ const worlds=['ocean','iceField','grassField','mountains'];
         const paused=JSON.stringify(motion)===saved;
         const sky=(w*14+Math.floor(w/2))*4;
         const focused=render(still,{dof:95,focus:50},p,{depth:depthCtx}),nearFocus=render(still,{dof:95,focus:0}),
-          disabled=render(still,{dof:95,focus:0},p,{depthOfField:false});
+          disabled=render(still,{dof:95,focus:0},p,{lensEffects:false});
         const d=depthCtx.getImageData(0,0,w,h).data,decode=i=>(d[i]*65536+d[i+1]*256+d[i+2])*512/16777215-256;
         const orbit=cameraPose({...camera,motion:'orbit'},.17);
         render(still,camera);
-        const smeared=render(still,{...orbit,blur:100}),sharpOrbit=render(still,orbit),
-          disabledBlur=render(still,{...orbit,blur:100},p,{motionBlur:false});
-        if(difference(disabledBlur,sharpOrbit)!==0)throw Error('Disabling environment motion blur must preserve the sharp camera');
-        render(still,camera);
-        const blurWithoutDof=render(still,{...orbit,blur:100},p,{depthOfField:false});
-        if(difference(blurWithoutDof,smeared)!==0)throw Error('Disabling environment DoF must not disable motion blur');
-        const dofWithoutBlur=render(still,{dof:95,focus:50,blur:100},p,{motionBlur:false,depth:depthCtx});
-        if(difference(dofWithoutBlur,focused)!==0)throw Error('Disabling environment motion blur must not disable DoF');
+        const smeared=render(still,{...orbit,blur:100}),sharpOrbit=render(still,orbit);
         const lens={dof:difference(a,focused),focus:difference(focused,nearFocus),disabled:difference(a,disabled),
           blur:difference(smeared,sharpOrbit),surface:decode((w*(h-12)+Math.floor(w/2))*4),sky:decode(sky)};
         let ice;

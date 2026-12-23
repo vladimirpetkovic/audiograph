@@ -31,90 +31,7 @@ with sync_playwright() as p:
         page.wait_for_load_state("networkidle")
         page.wait_for_function("() => window.pro")
         page.evaluate("""() => {
-          pro.dissolve(false);pro.pause(false);
-          pro.importProject({format:'audiograph-pro',version:pro.getProject().version,
-            layers:[{id:'lines',name:'Lines',visible:true,opacity:1,blend:'source-over',
-              nodes:[{id:'object',type:'waveform3d',x:0,y:0,props:{mode:'cube',render:'waveform'}},
-                {id:'flat',type:'waveform2d',x:0,y:200,props:{}},
-                {id:'out',type:'output',x:400,y:0,props:{}}],
-              edges:[{from:'object',out:'shape',to:'out',input:'image'}]}]});
-          pro.select('object');
-        }""")
-        page.wait_for_function("() => pro.engine('object')?.w?.P().height === 4 && pro.engine('object').w.P().thick === 5", timeout=45000)
-        line_fold = page.locator('.insp-fold[data-group="Line style"]')
-        if "closed" in (line_fold.get_attribute("class") or ""):
-            line_fold.locator(".insp-fold-head").click()
-        height_input = page.locator('[data-property="height"]')
-        assert height_input.input_value() == "400"
-        assert height_input.get_attribute("max") == "5000"
-        assert page.locator('[data-property="thick"]').input_value() == "5"
-        height_input.fill("5000")
-        height_input.press("Enter")
-        page.wait_for_function("() => pro.engine('object').w.P().height === 50")
-        line_settings = page.evaluate("""() => {
-          pro.pause(true);
-          pro.importProject(JSON.parse(JSON.stringify(pro.getProject())));
-          return pro.getProject().layers[0].nodes.map(n=>({id:n.id,height:n.props.height,thick:n.props.thick}));
-        }""")
-        assert line_settings[0] == {"id": "object", "height": 5000, "thick": 5}
-        assert line_settings[1] == {"id": "flat", "height": 80, "thick": 1}
-        page.evaluate("""() => {
-          const project=pro.getProject();Object.assign(project.layers[0].nodes[0].props,{height:80,thick:1});
-          pro.importProject(project);
-        }""")
-        assert page.evaluate("() => {const p=pro.getProject().layers[0].nodes[0].props;return [p.height,p.thick];}") == [80, 1]
-        page.evaluate("""() => {
-          pro.dissolve(false);pro.pause(false);
-          pro.importProject({format:'audiograph-pro',version:pro.getProject().version,
-            settings:{ground:{enabled:false},camera:{dof:0}},
-            layers:[{id:'clones',name:'Clones',visible:true,opacity:1,blend:'source-over',
-              nodes:[{id:'a',type:'waveform3d',x:0,y:0,props:{mode:'cube',render:'normal'}},
-                {id:'b',type:'waveform3d',x:0,y:200,props:{mode:'cube',render:'normal'}},
-                {id:'clone',type:'cloner',x:200,y:0,props:{countX:2,countY:1,countZ:1,spin:0}},
-                {id:'out',type:'output',x:400,y:0,props:{}}],
-              edges:[{from:'a',out:'object',to:'clone',input:'object'},
-                {from:'b',out:'object',to:'clone',input:'object2'},
-                {from:'clone',out:'shape',to:'out',input:'image'}]}]});
-        }""")
-        page.wait_for_function("() => pro.engine('clone')?.w?.agSim.status()==='ready'", timeout=45000)
-        page.wait_for_timeout(1000)
-        capture = "() => pro.engine('clone').w.__agScene.captureNative().then(m=>Array.from(m.arr))"
-        baseline = page.evaluate(capture)
-        page.evaluate("""() => {
-          pro.pause(true);
-          pro.setProperty('a','rotation',90);pro.setProperty('a','stretchX',200);
-          pro.setProperty('a','moveX',.3);pro.setProperty('a','moveY',.2);
-          pro.setProperty('b','rotation',-90);pro.draw();
-        }""")
-        page.wait_for_timeout(400)
-        posed = page.evaluate(capture)
-        assert len(posed) == len(baseline) and len(posed) > 0
-        sources = set()
-        for i in range(0, len(baseline), 16):
-            source = int(baseline[i+15])
-            sources.add(source)
-            for offset in [0, 3]:
-                x, y, z = baseline[i+offset:i+offset+3]
-                expected = [y+.5, -2*x+1/3, z] if source == 0 else [-y, x, z]
-                assert all(abs(posed[i+offset+a]-expected[a]) < 1e-5 for a in range(3)), (source, offset, posed[i:i+16], expected)
-        assert sources == {0, 1}, sources
-        version = page.evaluate("() => pro.engine('clone').w.__agG3MeshVer")
-        page.evaluate("() => {pro.draw();pro.draw();pro.draw();}")
-        assert page.evaluate("() => pro.engine('clone').w.__agG3MeshVer") == version, "Unchanged source poses reuse native geometry"
-        for node in ["a", "clone"]:
-            page.evaluate("id => pro.select(id)", node)
-            fold = page.locator('.insp-fold[data-group="Transforms"]')
-            if "closed" in (fold.get_attribute("class") or ""):
-                fold.locator(".insp-fold-head").click()
-            gap = fold.evaluate("""fold => {
-              const chips=fold.querySelector('[data-property="gizmo"]').getBoundingClientRect(),
-                section=fold.querySelector('.object-transforms>.insp-section').getBoundingClientRect();
-              return section.top-chips.bottom;
-            }""")
-            assert gap >= 16, (node, gap)
-        assert not errors, errors
-        page.evaluate("""() => {
-          pro.dissolve(false);pro.pause(false);
+          pro.dissolve(false);
           pro.importProject({format:'audiograph-pro',version:pro.getProject().version,
             settings:{ground:{enabled:false},camera:{zoom:55,turn:25,tilt:18,dof:0}},
             layers:[{id:'objects',name:'Objects',visible:true,opacity:1,blend:'source-over',
@@ -156,9 +73,7 @@ with sync_playwright() as p:
         page.evaluate("""() => {
           const project=pro.getProject();project.layers[0].nodes[0].props.render='normal';pro.importProject(project);pro.select('object');
         }""")
-        transform_fold = page.locator('.insp-fold[data-group="Transforms"]')
-        if "closed" in (transform_fold.get_attribute("class") or ""):
-            transform_fold.locator(".insp-fold-head").click()
+        page.locator('.insp-fold[data-group="Transforms"] .insp-fold-head').click()
         for keys in [["moveX", "moveY", "moveZ"], ["tilt", "turn", "rotation"], ["stretchX", "stretchY", "stretchZ"]]:
             ys = [page.locator(f'[data-property="{key}"]').first.bounding_box()["y"] for key in keys]
             assert max(ys)-min(ys) < 1, (keys, ys)

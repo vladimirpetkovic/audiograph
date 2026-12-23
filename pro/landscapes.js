@@ -558,7 +558,7 @@ function createRenderer(){
 }
 // Units and offsets map the authored terrain into the common scene coordinate system.
 const WORLD_LAYOUT=[[.37,0,-50],[.37,0,-50],[1.22,1.7,-6],[.43,16,-38]];
-export function drawLandscape(ctx,w,h,kind,p,state,camera,{depth,environment,depthOfField=true,motionBlur=true,shadows=true}={}){
+export function drawLandscape(ctx,w,h,kind,p,state,camera,{depth,environment,lensEffects=true,shadows=true}={}){
   const r=renderer??=createRenderer(),{gl,canvas,sky,land,grass,lensFx}=r;
   if(gl.isContextLost())throw Error('Environment graphics context lost');
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -566,7 +566,7 @@ export function drawLandscape(ctx,w,h,kind,p,state,camera,{depth,environment,dep
   const [scale,offsetY,offsetZ]=WORLD_LAYOUT[kind],eye=[frame.eye[0]/scale,(frame.eye[1]+offsetY)/scale,frame.eye[2]/scale+offsetZ];
   const sunAz=p.sunHeading*RAD,sunEl=p.sunHeight*RAD,
     sun=[Math.sin(sunAz)*Math.cos(sunEl),Math.sin(sunEl),-Math.cos(sunAz)*Math.cos(sunEl)],
-    sound=state.audio.map(v=>v*p.response/100),dof=depthOfField?camera.dof:0,blur=motionBlur?camera.blur:0;
+    sound=state.audio.map(v=>v*p.response/100),dof=lensEffects?camera.dof:0,blur=lensEffects?camera.blur:0;
   const offscreen=!!depth||dof>0||blur>0;
   if(offscreen){
     if(r.targets?.w!==w||r.targets?.h!==h)r.targets=targets(gl,w,h,r.targets);

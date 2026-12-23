@@ -77,7 +77,7 @@ function patch3dLighting(patch){
     "['pG3RndSX','Random scale X',0,100,0,5,'%','Random stretch of each clone along X.'],['pG3RndSZ','Random scale Z',0,100,0,5,'%','Random stretch of each clone along Z.'],");
   patch("'pG3RndCol','pG3RndRot','pG3RndPosX'","'pG3RndCol','pG3RndRX','pG3RndRY','pG3RndRZ','pG3RndSX','pG3RndSZ','pG3RndPosX'");
   patch("'g3-r-b':['pG3RndCol','pG3RndRot']","'g3-r-b':['pG3RndCol','pG3RndRX','pG3RndRY','pG3RndRZ','pG3RndSX','pG3RndSZ']");
-  patch("var rr=K('pG3RndRot',0)*dg;set(76,rr,rr,rr,","set(1260,K('pG3RndSX',0)/100,0,K('pG3RndSZ',0)/100,{solid:0,dashed:1,dotted:2,dashdot:3,long:4}[simOpt.g3LinkStyle]||0);set(76,K('pG3RndRX',0)*dg,K('pG3RndRY',0)*dg,K('pG3RndRZ',0)*dg,");
+  patch("var rr=K('pG3RndRot',0)*dg;set(76,rr,rr,rr,","set(1260,K('pG3RndSX',0)/100,0,K('pG3RndSZ',0)/100,0);set(76,K('pG3RndRX',0)*dg,K('pG3RndRY',0)*dg,K('pG3RndRZ',0)*dg,");
   patch("S.y=S.y*exp(c.lt.x*1.6*(2.0*hr(ii,60u)-1.0));return S;}","S=S*exp(1.6*vec3f(c.rs3.x*(2.0*hr(ii,61u)-1.0),c.lt.x*(2.0*hr(ii,60u)-1.0),c.rs3.z*(2.0*hr(ii,62u)-1.0)));return S;}");
   patch("rad*(Math.exp(1.6*rndH)-1)*0.8","rad*(Math.exp(1.6*Math.max(rndH,K('pG3RndSX',0)/100,K('pG3RndSZ',0)/100))-1)*0.8");
 }
@@ -155,7 +155,7 @@ function installDof(w){
 }
 let sourcePromise;
 async function engineSource() {
-  if(!sourcePromise)sourcePromise=fetch(new URL('../index.html?v=sine-removal-v1',location.href)).then(async r=>{
+  if(!sourcePromise)sourcePromise=fetch(new URL('../index.html?v=fx-smooth',location.href)).then(async r=>{
     if(!r.ok)throw Error(`Cannot load Audiograph engine: HTTP ${r.status}`);
     let html=await r.text();
     if(!html.includes('function getDefaultLayerParams'))throw Error('The parent page is not an Audiograph engine');
@@ -171,18 +171,18 @@ async function engineSource() {
     patch("var c=_objWireCache;if(c&&c.model===model&&c.maxFaces===maxFaces)return c.wire;","var c=_objWireCache;if(c&&c.model===model&&c.maxFaces===maxFaces)return c.wire;if(c&&c.model.faces===model.faces&&c.maxFaces===maxFaces&&model.faces.length<=maxFaces){c.model=model;c.wire={verts:model.verts,normals:model.normals,edges:c.wire.edges};return c.wire;}");
     // Meshes with their own wireframe (3D text outlines) draw those edges instead of every triangle.
     patch("var V=model.verts,Nm=model.normals,F=model.faces;","var V=model.verts,Nm=model.normals,F=model.faces;if(model.edges){_objWireCache={model:model,maxFaces:maxFaces,wire:{verts:V,normals:Nm,edges:model.edges}};return _objWireCache.wire;}");
-    patch("function g3MeshMix(list,D){","function g3MeshMix(list,D){if(G.g3mv!==window.__agG3MeshVer){G.g3mv=window.__agG3MeshVer;for(var _k in G.g3m)if(_k.indexOf('mesh')>=0||_k.indexOf('source')>=0){try{G.g3m[_k].buf.destroy()}catch(e){}delete G.g3m[_k]}}");
+    patch("function g3MeshMix(list,D){","function g3MeshMix(list,D){if(G.g3mv!==window.__agG3MeshVer){G.g3mv=window.__agG3MeshVer;for(var _k in G.g3m)if(_k.indexOf('mesh')>=0){try{G.g3m[_k].buf.destroy()}catch(e){}delete G.g3m[_k]}}");
     patch("return {pos:p,normal:n.map(function(x){return x/len})};","return {pos:p,normal:n.map(function(x){return x/len}),triangle:lo,weights:[w,u,v]};");
     // Cloner spacing: Y and Z reach as far as X.
     patch("['pG3SpY','Spacing Y',0,600,","['pG3SpY','Spacing Y',0,1000,");patch("['pG3SpZ','Spacing Z',0,600,","['pG3SpZ','Spacing Z',0,1000,");
-    patch("return AG_G3_SHAPES.some(function(q){return q[0]===x})","return /^source\\d$/.test(x)?!!(window.__agCloneSources||[])[+x[6]]:/^mesh\\d$/.test(x)?!!(window.__agG3Meshes||[])[+x[4]]:AG_G3_SHAPES.some(function(q){return q[0]===x})");
+    patch("return AG_G3_SHAPES.some(function(q){return q[0]===x})","return /^mesh\\d$/.test(x)?!!(window.__agG3Meshes||[])[+x[4]]:AG_G3_SHAPES.some(function(q){return q[0]===x})");
     // WebGPU particles: each particle is drawn as a streak from where it was last frame (motion blur), so fast
     // particles leave continuous trails instead of rings of separate dots.
     patch("struct VO{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) col:vec3f};","struct VO{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) col:vec3f,@location(2) seg:f32};");
     patch("var o:VO;o.uv=vec2f(0.0);o.col=vec3f(0.0);o.pos=vec4f(2.0,2.0,0.0,1.0);","var o:VO;o.uv=vec2f(0.0);o.col=vec3f(0.0);o.seg=0.0;o.pos=vec4f(2.0,2.0,0.0,1.0);");
     patch("let cl=vec2f(p.pos.x/u.asp,-p.pos.y)+corner*szp*2.0/vec2f(u.ow,u.oh);",
       "var cl=vec2f(p.pos.x/u.asp,-p.pos.y)+corner*szp*2.0/vec2f(u.ow,u.oh);var uvv=cr;var dim=1.0;"+
-      "if(u.x12<0.0){let dpx=vec2f(p.vel.x/u.asp,-p.vel.y)*u.dt*(-0.5*u.x12)*vec2f(u.ow,u.oh);let dl=length(dpx);let L=min(dl,szp*280.0);"+
+      "if(u.x12<0.0){let dpx=vec2f(p.vel.x/u.asp,-p.vel.y)*u.dt*(-0.5*u.x12)*vec2f(u.ow,u.oh);let dl=length(dpx);let L=min(dl,szp*28.0);"+
       "if(L>szp*0.3){let dir=dpx/max(dl,1e-5);let nrm=vec2f(-dir.y,dir.x);let sg=L/szp;let along=mix(-sg-1.0,1.0,(cr.x+1.0)*0.5);"+
       "cl=vec2f(p.pos.x/u.asp,-p.pos.y)+(dir*along+nrm*cr.y)*szp*2.0/vec2f(u.ow,u.oh);uvv=vec2f(along,cr.y);o.seg=sg;dim=1.0/(1.0+0.12*sg);}}");
     patch("o.pos=vec4f(cl,0.0,1.0);o.uv=cr;o.col=c*u.pglow","o.pos=vec4f(cl,0.0,1.0);o.uv=uvv;o.col=dim*c*u.pglow");
@@ -244,8 +244,8 @@ async function engineSource() {
 }
 export let WIDTH=960,HEIGHT=540;
 export const BINS=2048;
-export function setRenderResolution(height,{audition=false}={}){
-  if(![540,720,1080,1440,2160].includes(height)&&!(audition&&height===270))throw Error('Unsupported output resolution');
+export function setRenderResolution(height){
+  if(![540,720,1080,1440,2160].includes(height))throw Error('Unsupported output resolution');
   HEIGHT=height;WIDTH=height*16/9;
 }
 // A small preview of a loaded picture or video frame for the inspector.
@@ -355,7 +355,6 @@ export class EmitterEngine {
       const input=w.document.getElementById(id);if(!input)continue;input.step='any';
       if(['pG3Size','pG3ObjX','pG3ObjY','pG3ObjZ'].includes(id)){input.min='0.000001';input.max='1000000';}
     }
-    w.document.getElementById('pHeight').max=TYPES.waveform3d.props.height.max;
     this.defaults=w.getDefaultLayerParams();
     for(const T of Object.values(TYPES))if(T.force)for(const s of Object.values(T.props)){
       const input=s.key&&w.document.getElementById(s.key);if(!input||s.kind!=='number')continue;
@@ -504,8 +503,7 @@ export class EmitterEngine {
     }else if(soundActor){
       job={...job,response:{intensity:job.mods._soundIntensity??100,punch:job.mods._soundPunch??60,release:job.mods._soundRelease??220,dynamics:job.mods._soundDynamics??50}};
     }
-    if(performanceSettings?.dof===false||performanceSettings?.motionBlur===false)job={...job,mods:{...job.mods,
-      ...(performanceSettings.dof===false?{pG3Dof:0}:{}),...(performanceSettings.motionBlur===false?{pG3Mb:0}:{})}};
+    if(performanceSettings?.lensEffects===false)job={...job,mods:{...job.mods,pG3Dof:0,pG3Mb:0}};
     w.__agObjectComposite=!!job.sceneObject;
     w.__agScene.start(!!job.wantDepth,!!job.wantSource,job.surfaceFlowTime==null?null:flowPhase(job.surfaceFlowTime),!!job.wantCollision,!!job.wantBounds);
     w.__agScene.rigidConfig=job.rigid||null;
@@ -540,11 +538,6 @@ export class EmitterEngine {
       this.meshes=job.meshes;
       w.__agG3Meshes=job.meshes.map(m=>m==='knot'?(w._objDefault||(w._objDefault=w._objDefaultModel())):m);
       w.__agPbr.retain(w.__agG3Meshes);
-      w.__agG3MeshVer=(w.__agG3MeshVer||0)+1;
-    }
-    const cloneSources=JSON.stringify(job.cloneSources||null);
-    if(this.cloneSources!==cloneSources){
-      this.cloneSources=cloneSources;w.__agCloneSources=job.cloneSources||null;
       w.__agG3MeshVer=(w.__agG3MeshVer||0)+1;
     }
     w.__agObjectTransform=job.objectTransform||null;
@@ -713,8 +706,7 @@ export class EmitterEngine {
       if(w._agIsSim(l.layout)&&performanceSettings?.simulation&&performanceSettings.simulation!=='node'){
         l.params._sim={...l.params._sim,q:performanceSettings.simulation};
       }
-      if(performanceSettings?.dof===false)l.params.pG3Dof=0;
-      if(performanceSettings?.motionBlur===false)l.params.pG3Mb=0;
+      if(performanceSettings?.lensEffects===false){l.params.pG3Dof=0;l.params.pG3Mb=0;}
     }
     this.mode='templateMorph';w.pmActive=true;w.pmSpinLive=true;w.stackMode=true;
     w.stackLayouts=blend.layers;w.activeLayerIdx=0;w.layoutMode=blend.layers[0].layout;w.canvasBg='#000000';

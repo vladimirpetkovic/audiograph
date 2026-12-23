@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Audiograph Pro — by Vladimir Petković</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="stylesheet" href="./studio.css?v=clone-transforms-v1">
+  <link rel="stylesheet" href="./studio.css?v=depth-softness-v6">
 </head>
 <body>
   <header class="topbar">
@@ -37,7 +37,7 @@
     </aside>
     <section class="stage">
       <div class="preview-wrap" id="previewWrap">
-        <canvas id="preview" width="960" height="540" aria-label="Composited visual preview"></canvas>
+        <canvas id="preview" width="960" height="540" aria-label="Composited visual preview" title="Drag to orbit 3D or move 2D · right-drag or Shift-drag pans · wheel zooms · double-click resets the view"></canvas>
         <div id="previewBadge" class="preview-badge" hidden><span></span><button type="button" class="mbtn" id="previewExit" title="Back to the output (V or Esc)">Show output</button></div>
         <svg id="mapOverlay" class="map-overlay" hidden aria-label="Projection mapping surfaces: drag points to fit"></svg>
       </div>
@@ -127,52 +127,44 @@
   <script type="importmap">
     {
       "imports": {
-        "./autopilot.js": "./autopilot.js?v=sine-removal-v1",
+        "./autopilot.js": "./autopilot.js?v=clean-ap-v28",
         "./camera.js": "./camera.js?v=landscape-camera-v6",
         "./color-grade.js": "./color-grade.js?v=color-lut-v24",
         "./colliders.js": "./colliders.js?v=scene-controls-v20",
-        "./curator.js": "./curator.js?v=taste-variety-v3",
-        "./cutter.js": "./cutter.js?v=cutter-sound-v1",
+        "./curator.js": "./curator.js?v=particle-emission",
         "./director.js": "./director.js?v=unified-scene",
-        "./designer.js": "./designer.js?v=template-composition-v1",
-        "./design-tools.js": "./design-tools.js?v=template-composition-v1",
-        "./composition.js": "./composition.js?v=template-composition-v1",
-        "./engine.js": "./engine.js?v=sine-removal-v1",
-        "./environment.js": "./environment.js?v=ground-materials-v1",
+        "./engine.js": "./engine.js?v=facet-v24",
+        "./environment.js": "./environment.js?v=landscape-camera-v6",
         "./exr-types.js": "./exr-types.js?v=scene-controls-v19",
         "./fluid3d.js": "./fluid3d.js?v=color-lut-v24",
         "./gltf.js": "./gltf.js?v=surface-flow",
-        "./graph.js": "./graph.js?v=sine-removal-v1",
+        "./graph.js": "./graph.js?v=depth-surfaces-v1",
         "./mapping.js": "./mapping.js?v=depth-surfaces-v1",
         "./depth.js": "./depth.js?v=depth-softness-v6",
         "./depth-panel.js": "./depth-panel.js?v=depth-softness-v6",
         "./knob-auto.js": "./knob-auto.js?v=all-knobs-auto-v1",
         "./landscapes.js": "./landscapes.js?v=landscape-camera-v6",
         "./map3d.js": "./map3d.js?v=media-store-v26",
-        "./object-transform.js": "./object-transform.js?v=clone-transforms-v1",
+        "./object-transform.js": "./object-transform.js?v=particle-transforms-v21",
         "./media-store.js": "./media-store.js?v=media-store-v26",
         "./media.js": "./media.js?v=emitter-media",
         "./model-materials.js": "./model-materials.js?v=surface-flow",
-        "./morph.js": "./morph.js?v=template-pruning-v1",
-        "./particles3d.js": "./particles3d.js?v=trace-trails-v1",
+        "./particles3d.js": "./particles3d.js?v=particle-transforms-v21",
         "./palette-map.js": "./palette-map.js?v=scene-controls-v19",
-        "./pilot.js": "./pilot.js?v=autopilot-reliability-v1",
-        "./taste.js": "./taste.js?v=local-designer-v1",
-        "./planner.js": "./planner.js?v=template-composition-v1",
-        "./planner-store.js": "./planner-store.js?v=template-composition-v1",
+        "./pilot.js": "./pilot.js?v=clean-ap-v28",
         "./pbr.js": "./pbr.js?v=scene-controls-v20",
         "./rigid.js": "./rigid.js?v=color-lut-v24",
         "./shaderfx.js": "./shaderfx.js?v=rgb-split-v1",
-        "./scene3d.js": "./scene3d.js?v=trace-materials-motion-v1",
+        "./scene3d.js": "./scene3d.js?v=landscape-camera-v6",
         "./scene-lighting.js": "./scene-lighting.js?v=color-lut-v24",
         "./ui.js": "./ui.js?v=all-knobs-auto-v1",
         "./usd-model.js": "./usd-model.js?v=surface-flow",
-        "./templates.js": "./templates.js?v=sine-removal-v1",
+        "./templates.js": "./templates.js?v=universe-scale",
         "./tour.js": "./tour.js?v=global-lighting-v21",
-        "./scenes.js": "./scenes.js?v=sine-removal-v1"
+        "./scenes.js": "./scenes.js?v=waterfall-lite-v25"
       }
     }
   </script>
-  <script type="module" src="./studio.js?v=autopilot-native-v1"></script>
+  <script type="module" src="./studio.js?v=depth-softness-v6"></script>
 </body>
 </html>

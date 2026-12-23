@@ -12,7 +12,6 @@
     "test:sim-removal": "node sim-removal.cjs",
     "test:sim-trio": "node sim-trio.cjs",
     "test:pro": "node pro.cjs",
-    "test:pathtrace": "node pathtrace.cjs",
     "test:landscapes": "node landscapes.cjs",
     "test:tour": "node tour.cjs",
     "bench:particles": "node particles-benchmark.cjs",

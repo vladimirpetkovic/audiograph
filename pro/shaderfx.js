@@ -35,7 +35,7 @@ export function parseKnobs(code){
 // Real values ({name: value}) as the 0–1 knob positions the shader reads.
 export function knobValues(code,values){return parseKnobs(code).map(k=>{const v=values[k.name]??k.def;return Math.max(0,Math.min(1,(v-k.min)/(k.max-k.min)));});}
 // Compiles code without drawing; returns an Error or null (null too when WebGL2 is missing: the node reports it when it runs).
-export function checkShader(code){if(!gl&&!init(16,16))return Error('WebGL2 is unavailable');try{program(code);return null;}catch(e){return e;}}
+export function checkShader(code){if(!gl&&!init(16,16))return null;try{program(code);return null;}catch(e){return e;}}
 // Knob value (0–100) for a knob's default.
 export const knobDefault=k=>Math.round((k.def-k.min)/(k.max-k.min)*100);
 function wrap(code){

@@ -22,9 +22,8 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
   let browser;await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
     browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',args:['--ignore-gpu-blocklist']});
-    const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[],sceneRequests=[];
+    const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    page.on('request',r=>{if(/\/scenes\/[^/]+\.ag(?:\?|$)/.test(r.url()))sceneRequests.push(r.url());});
     await page.goto((process.env.AUDIOGRAPH_PRO_URL||`http://127.0.0.1:${server.address().port}/pro/`)+'?demo');
     await page.waitForFunction(()=>window.pro);
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.camera.motion,'static','New scenes always have one scene camera');
@@ -32,27 +31,7 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.ground.color,'#000000','New ground defaults to black');
     const savedGround={...scene,settings:{ground:{color:'#b98152'}}};
     assert.equal((await page.evaluate(p=>pro.validate(p),savedGround)).settings.ground.color,'#b98152','Saved ground colours are preserved');
-    assert.deepEqual(await page.evaluate(()=>{const g=pro.getProject().settings.ground;return [g.reflection,g.metallic,g.fade];}),[0,0,70],
-      'Legacy scenes keep matte non-metallic ground and the existing edge fade');
-    for(const [key,value] of [['reflection',101],['metallic',-1],['fade',Infinity]]){
-      assert.match(await page.evaluate(({scene,key,value})=>{
-        scene.settings.ground[key]=value;
-        try{pro.validate(scene);return 'accepted';}catch(error){return error.message;}
-      },{scene,key,value}),/Ground (reflection|metallic|fade)/,'Invalid material values cannot enter a saved scene');
-    }
     assert.equal((await page.evaluate(()=>pro.getProject())).settings.gravity,undefined,'Scene settings have no global gravity');
-    for(const enabled of [false,true]){
-      const legacy=await page.evaluate(({scene,enabled})=>{
-        scene.settings.performance={fps:30,simulation:'node',lensEffects:enabled};
-        return pro.validate(scene).settings.performance;
-      },{scene,enabled});
-      assert.deepEqual(legacy,{fps:30,simulation:'node',dof:enabled,motionBlur:enabled},'Legacy combined lens preferences migrate without changing either effect');
-    }
-    const independent=await page.evaluate(scene=>{
-      scene.settings.performance={lensEffects:false,dof:true,motionBlur:false};
-      return pro.validate(scene).settings.performance;
-    },scene);
-    assert.deepEqual(independent,{fps:30,simulation:'node',dof:true,motionBlur:false},'Independent flags override the legacy combined preference');
     await page.evaluate(scene=>{pro.dissolve(false);pro.importProject(scene);},scene);
     await page.waitForFunction(()=>['particles','other'].every(id=>pro.engine(id)?.w?.agSim.stats().live>0));
     await page.evaluate(()=>pro.pause(true));
@@ -83,15 +62,6 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     const setKnob=(k,value,commit,mode)=>knob(k,mode).evaluate((el,{value,commit})=>{
       el.value=value;el.dispatchEvent(new Event(commit?'change':'input',{bubbles:true}));
     },{value,commit});
-    for(const [key,value] of [['reflection',75],['metallic',80],['fade',25]]){
-      await setKnob(key,value,false,'scene:ground');await setKnob(key,value,true,'scene:ground');
-    }
-    const materialGround=(await project()).settings.ground;
-    assert.deepEqual([materialGround.reflection,materialGround.metallic,materialGround.fade],[75,80,25]);
-    assert.deepEqual((await page.evaluate(p=>pro.validate(JSON.parse(JSON.stringify(p))),await project())).settings.ground,materialGround,
-      'Ground materials and fade survive scene serialization');
-    await page.evaluate(()=>pro.undo());assert.equal((await project()).settings.ground.fade,70);
-    await page.evaluate(()=>pro.redo());assert.equal((await project()).settings.ground.fade,25);
     assert.equal(await knob('dof').inputValue(),'45');
     await setKnob('dof',60,false);
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),60,'The gear exposes live universal camera controls');
@@ -128,26 +98,17 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
       return {applied:e.applied?._sim.q,active:s.layers[s.simUid]?.q,live:Object.values(s.layers).map(l=>l.q)};
     }));
     const baseline=await tiers();
-    const lensButton=name=>field('3D lens effects').getByRole('button',{name,exact:true});
-    await lensButton('Motion blur').click();
-    assert.equal((await project()).settings.performance.dof,true,'Disabling motion blur leaves DoF enabled');
-    assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),45,'Disabling motion blur preserves the native DoF pass');
-    await lensButton('Motion blur').click();
     await choose('Live frame-rate cap','15');
     await choose('WebGPU simulation quality','low');
-    await lensButton('DoF').click();
-    assert.equal((await project()).settings.performance.motionBlur,true,'Disabling DoF leaves motion blur enabled');
-    assert.equal(await lensButton('DoF').getAttribute('aria-pressed'),'false');
-    assert.equal(await lensButton('Motion blur').getAttribute('aria-pressed'),'true');
-    await lensButton('Motion blur').click();
+    await choose('3D lens effects','false');
     const tuned=await project();
-    assert.deepEqual(tuned.settings.performance,{fps:15,simulation:'low',dof:false,motionBlur:false});
+    assert.deepEqual(tuned.settings.performance,{fps:15,simulation:'low',lensEffects:false});
     assert.equal(tuned.settings.background,'#102030');
     assert.equal(tuned.settings.video.quality,'max');
     const reduced=await tiers();
     assert.ok(reduced.every(s=>s.applied==='low'&&s.active==='low'),JSON.stringify(reduced));
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg),null);
-    await lensButton('Motion blur').focus();
+    await field('3D lens effects').locator('button[data-value="false"]').focus();
     await page.keyboard.press('Escape');assert.equal(await panel.isVisible(),false);
     assert.equal(await gear.evaluate(el=>document.activeElement===el),true);
     const preview=await page.locator('#preview').boundingBox();
@@ -155,7 +116,7 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+40,y+25);await page.mouse.up();
     assert.equal((await project()).settings.camera.turn,64,'Preview orbit edits the shared camera');
     await page.evaluate(()=>pro.undo());
-    await page.evaluate(()=>{pro.undo();pro.undo();pro.undo();});
+    await page.evaluate(()=>{pro.undo();pro.undo();});
     assert.deepEqual((await tiers()).map(s=>s.active),baseline.map(s=>s.active));
     assert.equal(await page.evaluate(()=>pro.engine('mesh').w.__agDofCfg.amt),45);
     await page.evaluate(p=>pro.importProject(JSON.parse(JSON.stringify(p))),tuned);
@@ -169,27 +130,11 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await field('Haze end').fill('1');await field('Haze end').dispatchEvent('change');
     assert.equal((await project()).settings.lighting.hazeEnd,tuned.settings.lighting.hazeEnd,'Invalid haze ranges restore the last valid setting');
     assert.equal(await field('Haze end').inputValue(),String(tuned.settings.lighting.hazeEnd));
-    const balancedRows=async()=>{
-      for(const label of ['Live resolution','WebGPU simulation quality']){
-        const rows=await field(label).locator('button').evaluateAll(buttons=>{
-          const rows={};for(const button of buttons){const top=Math.round(button.getBoundingClientRect().top);rows[top]=(rows[top]||0)+1;}
-          return Object.values(rows);
-        });
-        assert.deepEqual(rows,[3,2],`${label} uses balanced rows without an orphaned choice`);
-      }
-    };
-    await balancedRows();
-    const renderSpacing=await panel.getByRole('button',{name:'Render still',exact:true}).evaluate(button=>
-      button.getBoundingClientRect().top-button.previousElementSibling.getBoundingClientRect().bottom);
-    assert.ok(renderSpacing>=14,'Render still has clear separation from video settings');
-    await lensButton('Motion blur').scrollIntoViewIfNeeded();
     await page.screenshot({path:'/tmp/audiograph-scene-controls-desktop.png',fullPage:true});
     await page.setViewportSize({width:390,height:740});
     const box=await panel.boundingBox();
     assert.ok(box.x>=0&&box.x+box.width<=390);
     assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),true,'Mobile inspector has no horizontal overflow');
-    await balancedRows();
-    await lensButton('Motion blur').scrollIntoViewIfNeeded();
     await page.screenshot({path:'/tmp/audiograph-scene-controls-mobile.png',fullPage:true});
     await panel.getByRole('button',{name:'Done'}).click();
     const conflict=structuredClone(scene),other=conflict.layers[3];
@@ -248,120 +193,8 @@ const scene={format:'audiograph-pro',version:10,settings:{ground:{enabled:false}
     await dragPreview();
     assert.equal(await angle(),-16,'Bypassed legacy cameras do not override the universal default');
     assert.equal((await project()).layers[0].view,undefined);
-    const retired=['Zodiac','Cell','Cloned','Glass','HUD','Globe','Spiral'];
-    assert.deepEqual(await page.evaluate(names=>names.filter(name=>pro.templates.includes(name)),retired),[],
-      'Retired built-in and saved scenes are absent from template choices');
-    for(const name of retired)
-      assert.equal(await page.locator('#templateMenu .tpl-row').filter({has:page.getByRole('button',{name,exact:true,includeHidden:true})}).count(),0);
-    const morphNames=await page.evaluate(async()=>{
-      const {TEMPLATE_NAMES}=await import('./morph.js?v=template-pruning-v1');return TEMPLATE_NAMES;
-    });
-    assert.ok(retired.every(name=>!morphNames.includes(name)),'Retired templates are not offered for morphing');
-    const legacyMorph={format:'audiograph-pro',version:10,layers:[
-      layer('Legacy',[n('oldMorph','templateMorph',{from:'Cell',to:'Zodiac',mix:50})],[edge('oldMorph','image','LegacyOut','image')])
-    ]};
-    assert.deepEqual(await page.evaluate(p=>{
-      const {from,to}=pro.validate(p).layers[0].nodes.find(n=>n.id==='oldMorph').props;return [from,to];
-    },legacyMorph),['Cell','Zodiac'],'Saved morphs using retired presets remain valid');
-    for(const name of ['Glass','HUD','Globe']){
-      await page.evaluate(name=>pro.loadTemplate(name),name);
-      assert.ok((await project()).layers.some(g=>g.nodes.length>0),`${name} remains loadable for legacy references`);
-    }
-    await page.evaluate(()=>pro.loadTemplate('Doppler'));
-    const dopplerParticles=await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles'));
-    assert.ok(dopplerParticles.length>0&&dopplerParticles.every(n=>n.props.space==='2d'),'Doppler loads with 2D particles');
-    await page.waitForFunction(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
-      .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
-    assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
-      .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Doppler uses the flat particle backend');
-    await page.evaluate(()=>pro.loadTemplate('Fractal'));
-    const fractalParticles=await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles'));
-    assert.ok(fractalParticles.length>0&&fractalParticles.every(n=>n.props.space==='2d'),'Fractal loads with 2D particles');
-    await page.waitForFunction(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
-      .every(n=>pro.engine(n.id)?.w?.agSim.status()==='ready'));
-    assert.ok(await page.evaluate(()=>pro.getProject().layers.flatMap(g=>g.nodes).filter(n=>n.type==='gpuParticles')
-      .every(n=>!pro.engine(n.id).w.__agParticles3d)),'Fractal uses the flat particle backend');
-    await page.evaluate(()=>pro.loadTemplate('Eternity'));
-    const eternity=await project(),eternityNodes=eternity.layers.flatMap(g=>g.nodes);
-    assert.equal(eternityNodes.filter(n=>n.type==='gpuParticles').length,2,'Updated Eternity includes both particle branches');
-    assert.ok(eternityNodes.some(n=>n.type==='trails')&&eternityNodes.some(n=>n.type==='merge'),
-      'Updated Eternity includes the supplied trails and merged composition');
-    assert.equal(eternity.settings.camera.zoom,8,'Eternity restores its saved camera settings');
-    assert.equal(eternity.settings.lighting.ambientOcclusion,false,'Eternity restores its saved lighting settings');
-    assert.deepEqual(sceneRequests,[],'Additional saved scenes and embedded HDRs are not downloaded at startup');
-    await page.evaluate(()=>pro.loadTemplate('Spiral'));
-    assert.ok((await project()).layers.some(g=>g.nodes.length>0),'Spiral remains loadable for legacy references');
-    const addedScenes=[['Aurora','aurora'],['Cubism','cubism'],['Nova','nova'],
-      ['Glitch Ripples','glitch-ripples'],['Magnet','magnet'],
-      ['Fabric','fabric'],['Spine','spine'],['Web','web']];
-    for(const [name,file] of addedScenes){
-      assert.ok(await page.evaluate(name=>pro.templates.includes(name),name),`${name} is offered as a built-in template`);
-      assert.equal(await page.locator('#templateMenu').getByRole('button',{name,exact:true,includeHidden:true}).count(),1,
-        `${name} appears once in the template menu`);
-      const source=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes',file+'.ag'),'utf8'));
-      const loaded=await page.evaluate(async({name,source})=>{
-        const expected=pro.validate(source);
-        await pro.loadTemplate(name);
-        const actual=pro.getProject();
-        const normalize=layers=>{
-          const ids=new Map(layers.flatMap(g=>g.nodes).map((n,i)=>[n.id,'node'+i]));
-          return JSON.stringify(layers,(_,v)=>typeof v==='string'?(ids.get(v)??v):v);
-        };
-        return {layers:normalize(actual.layers)===normalize(expected.layers),
-          settings:JSON.stringify(actual.settings)===JSON.stringify(expected.settings)};
-      },{name,source});
-      assert.deepEqual(loaded,{layers:true,settings:true},`${name} loads the full scene, saved settings and required legacy migrations`);
-    }
-    const echoSource=JSON.parse(fs.readFileSync(path.join(root,'pro/scenes/echo.ag'),'utf8'));
-    assert.equal(await page.locator('#templateMenu').getByRole('button',{name:'Echo',exact:true,includeHidden:true}).count(),1);
-    const echo=await page.evaluate(async source=>{
-      const expected=pro.validate(source);await pro.loadTemplate('Echo');const actual=pro.getProject();
-      return {layers:JSON.stringify(actual.layers)===JSON.stringify(expected.layers),
-        settings:JSON.stringify(actual.settings)===JSON.stringify(expected.settings),resolution:actual.settings.resolution};
-    },echoSource);
-    assert.deepEqual(echo,{layers:true,settings:true,resolution:1440},'Echo replaces the old preset with the complete supplied scene');
-    await page.evaluate(()=>pro.loadTemplate('Web'));
-    await page.route('**/scenes/aurora.ag*',route=>route.fulfill({status:503,body:'Unavailable'}));
-    await page.locator('#templates').click();
-    await page.locator('#templateMenu').getByRole('button',{name:'Aurora',exact:true}).click();
-    await page.waitForFunction(()=>document.getElementById('status').textContent==='Template: Could not load Aurora: HTTP 503');
-    assert.equal((await project()).layers[0].name,'2D','Failed scene downloads leave the current project intact');
-    await page.unroute('**/scenes/aurora.ag*');
-    let releaseTemplate;
-    const heldTemplate=new Promise(resolve=>{releaseTemplate=resolve;});
-    await page.route('**/scenes/aurora.ag*',async route=>{await heldTemplate;await route.continue();});
-    const delayedRequest=page.waitForRequest('**/scenes/aurora.ag*');
-    await page.evaluate(()=>{window.delayedTemplate=pro.loadTemplate('Aurora');});
-    await delayedRequest;
-    await page.evaluate(()=>pro.loadTemplate('Eternity'));
-    releaseTemplate();await page.evaluate(()=>window.delayedTemplate);
-    assert.equal((await project()).settings.camera.zoom,8,'A delayed template does not overwrite a newer selection');
-    await page.unroute('**/scenes/aurora.ag*');
-    const savedTemplate={format:'audiograph-pro',version:10,layers:[
-      layer('Fit',[{...n('near','value',{value:1}),x:40,y:40},{...n('far','background',{fill:'flat',c1:'#000000'}),x:8500,y:7500}],
-        [edge('far','image','FitOut','image')])
-    ]};
-    await page.evaluate(p=>{pro.importProject(p);window.prompt=()=> 'Fit regression';},savedTemplate);
-    await page.locator('#save').selectOption('template');
-    const nodesFit=()=>page.waitForFunction(()=>{
-      const viewport=document.getElementById('graphViewport').getBoundingClientRect(),nodes=[...document.querySelectorAll('#nodes .node')];
-      return viewport.width>0&&viewport.height>0&&nodes.length>0&&nodes.every(node=>{
-        const box=node.getBoundingClientRect();
-        return box.left>=viewport.left+1&&box.right<=viewport.right-1&&box.top>=viewport.top+1&&box.bottom<=viewport.bottom-1;
-      });
-    });
-    await page.locator('#modeAuto').click();
-    await page.evaluate(()=>pro.loadTemplate(pro.templates[0]));
-    await page.locator('#modeStudio').click();
-    await nodesFit();
-    await page.locator('#graphViewport').evaluate(viewport=>viewport.dispatchEvent(new WheelEvent('wheel',
-      {deltaX:10000,deltaY:10000,bubbles:true,cancelable:true})));
-    await page.locator('#templates').click();
-    await page.locator('#templateMenu').getByRole('button',{name:'Fit regression',exact:true}).click();
-    await nodesFit();
-    assert.equal((await project()).layers[0].nodes.find(n=>n.id==='far').x,8500,'Fitting saved templates preserves their node layout');
-    assert.deepEqual(await page.evaluate(()=>pro.stats().errors),[]);
+    assert.equal(await page.evaluate(()=>pro.stats().errors.length),0);
     assert.deepEqual(errors,[]);
-    console.log('ok - Universal scene camera, legacy migration, preview navigation, performance, undo, persistence, mobile, and automatic template fitting');
+    console.log('ok - Universal scene camera, legacy migration, preview navigation, performance, undo, persistence, and mobile');
   }finally{await browser?.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

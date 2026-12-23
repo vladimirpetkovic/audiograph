@@ -6,13 +6,6 @@ import {plan as curatePlan,VOCAB} from './curator.js';
 // ---------- small helpers ----------
 export function rng(seed=Date.now()){let s=(seed>>>0)||1;return ()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return ((s>>>0)%100000)/100000;};}
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-export const BLOCKED_MODES=['fractal','cellular','sine'];
-export function assertGeneratable(it){
-  if(it.visuals.some(v=>BLOCKED_MODES.includes(v.mode)))throw Error('Fractal, Cellular Automaton and Sine are excluded from generation');
-}
-export const visualFamily=mode=>SIM_MODES.includes(mode)?'simulation':/^(sphere|tetrahedron|dna|knot|torus|cube|ico|pyramid|frame|cone|cylinder)$/.test(mode)?'solid':
-  /^(attractor|epicycles|polarPlot|lissajous|harmonic|rose|spiro)$/.test(mode)?'math':
-  /^(linear|oscilloscope|radar|techLines)$/.test(mode)?'signal':/^(graph|scatter|growth|terrain)$/.test(mode)?'field':'radial';
 const pick=(r,a)=>a[Math.floor(r()*a.length)%a.length];
 const typeOf=mode=>mode==='simcloner'?'cloner':isImageVisual(mode)?mode:Object.keys(MODES).find(t=>MODES[t].some(m=>m[0]===mode));
 const label=mode=>{for(const t of Object.keys(MODES))for(const [m,l] of MODES[t])if(m===mode)return l;return isImageVisual(mode)?TYPES[mode].label:mode;};
@@ -66,14 +59,10 @@ export const IMAGE_VISUALS=[
 ];
 export const isImageVisual=mode=>IMAGE_VISUALS.some(([,id])=>id===mode);
 export function imageVisualProps(mode,text){
-  const props={hud:/\b(hud|readouts|equations)\b/i.test(text)};
-  if(mode==='polarPlot')Object.assign(props,{grid:/\bgrid\b/i.test(text),echoes:2,swell:25,morph:20,spin:4});
-  if(mode==='oscilloscope')Object.assign(props,{grid:/\bgrid\b/i.test(text),mode:/\b(phase|xy)\b/i.test(text)?'xy':'yt',gain:3,size:85});
-  if(mode==='techLines')Object.assign(props,{labels:0,grid:36,reach:65,turns:12,speed:45,boost:65,minRun:3,line:2.5,flash:0});
-  if(mode==='epicycles')Object.assign(props,{size:90,speed:.45,boost:60,jolt:12,wobble:20,circles:24});
+  const props={hud:false};
   if(mode==='attractor'){
     const system=text.toLowerCase().match(/\b(lorenz|aizawa|thomas|halvorsen|dadras|rössler|rossler)\b/)?.[1];
-    Object.assign(props,{count:1200,res:1,trail:45,probes:0,morph:30,vibrate:0,kick:12,boost:45,spinBoost:20,...(system&&{system:system.replace('ö','o')})});
+    Object.assign(props,{count:1700,probes:0,morph:35,...(system&&{system:system.replace('ö','o')})});
   }
   if(mode==='cellular'){const rule=text.match(/\brule (30|90|110)\b/i)?.[1];if(rule)Object.assign(props,{mode:'rule',rule:+rule});}
   return props;
@@ -124,12 +113,10 @@ const VISUALS=[
   [/fractal|tree|branch(es|ing)?/,'fractal'],
   [/growth|vines?|coral|organic|roots?|tendrils?|mycel/,'growth'],
   [/sacred|metatron|flower of life|seed of life|geometry/,'sacred'],
-  [/\bgraph\b|network|neural|synapse|connections|web\b|constellations?|nodes/,'graph'],
-  [/lissajous|harmonograph|figure.?eight/,'lissajous'],
-  [/loops?|orbits?|spirograph/,'spiral'],
+  [/graph|network|neural|synapse|connections|web\b|constellations?|nodes/,'graph'],
+  [/lissajous|harmonograph|loops?|figure.?eight|orbits?|spirograph/,'spiral'],
   [/scatter|starfield|\bstars\b|\bdots\b|points|bokeh|snowflakes|\brain\b/,'scatter'],
-  [/\bsine\b/,'sine'],
-  [/waveforms?|\bwaves?\b|oscillat|\bsea\b|ocean|river|tides?/,'linear'],
+  [/sine|waveforms?|\bwaves?\b|oscillat|\bsea\b|ocean|river|tides?/,'sine'],
   [/\bcircle|\bring\b|\bround\b|halo|circular|\bsun\b|eclipse/,'circle'],
   [/\bbars\b|equali[sz]er|spectrum|meters?|audio bars|linear|straight lines?|scan ?lines? of sound/,'linear']
 ];
@@ -172,27 +159,21 @@ export {EXAMPLES};
 // Writes a new description in words parse() understands, matched to the energy of the music (0–100).
 // `keep` (0–1) reuses the subject of the previous prompt so a song's looks feel related.
 const W_MOOD=[['slow dreamy','calm','gentle floating','serene','soft ambient'],['groovy','playful','bouncy','upbeat','funky'],['intense','explosive','wild','energetic','chaotic']];
-const W_SUBJECT=[['ink fluid','fireflies','liquid metal','sand','mandala','sacred geometry','waves','starfield','rings','sphere','dna helix','crystal','sand dunes','landscape','vines','Fourier epicycles','tech lines','cloner cubes','polar rose'],
-  ['particles','fluid','spiral','rings','flower','neural network','terrain','knot','torus','birds','vines','circle','pyramid','icosphere','harmonograph','sand','cloner cubes','Lorenz attractor','Fourier epicycles','polar rose','oscilloscope','radar','tech lines'],
-  ['particles','fluid','spiral','liquid metal','spectrum bars','tunnel','sphere','cube','knot','fireworks','swarm','sacred geometry','pyramid','portal frame','crystal','oscilloscope','tech lines','neural network','cloner cubes']];
+const W_SUBJECT=[['ink fluid','fireflies','liquid metal','sand','mandala','sacred geometry','waves','starfield','rings','sphere','dna helix','crystal','sand dunes','landscape','vines'],
+  ['particles','fluid','spiral','rings','flower','neural network','fractal tree','terrain','knot','torus','birds','vines','circle','pyramid','icosphere','harmonograph','sand'],
+  ['particles','fluid','spiral','liquid metal','spectrum bars','tunnel','sphere','cube','knot','fireworks','swarm','sacred geometry','pyramid','portal frame','crystal']];
 // Every colour word resolves to a palette in both readers (this parser and the original's agAI), and none is colourless.
 const W_COLOR=['sunset','ocean','aurora','cyberpunk','synthwave','vaporwave','ice','fire','lava','toxic','acid','cosmic','nebula','galaxy','luxury','pastel','candy','forest','desert','neon',
   'blue and gold','pink and teal','violet and lime','red and black','orange and cyan','magenta and ice','emerald and gold','purple and orange','crimson and gold','indigo and peach'];
 const W_EXTRA=[['with soft glow','with long trails','drifting','rising','mirrored','slowly rotating','pulsing with the bass','with film grain','blur','breathing slowly','slowly shifting colours','inside a circle','masked by text "DREAM"','liquid glass','rippling','flowing','soft focus','curly eddies'],
   ['swirling','with trails','through a warp tunnel','pulsing with the bass','kaleidoscope','wavy','rotating','sparks on the beat','glow','wobbling','zooming on bass','revealed by the waveform','follows the clock','cut into a puzzle','rippling','flowing','liquid glass','twisted','mondrian cuts','rising'],
   ['swirling','glitchy','warp speed light streaks','sparks on the beat','kaleidoscope','shockwave','fast spin','pulsing with the bass','shattered','strong glow','turbulent','strobing on the beat','glitches on the drop','random jumps','tunnel on bass','masked by text "RAVE"','melting with the bass','cut up on the beat','fractured','mosaic','curly eddies','pulled into a black hole']];
-export function write({energy=50,seed=Date.now(),prev='',keep=0,recent=[]}={}){
+export function write({energy=50,seed=Date.now(),prev='',keep=0}={}){
   const r=rng(seed),band=energy<40?0:energy<70?1:2;
   const old=W_SUBJECT.flat().find(w=>new RegExp('\\b'+w+'\\b').test(prev));
-  const modeOf=word=>parse(word).visuals[0]?.mode,oldMode=old&&modeOf(old);
-  const fresh=W_SUBJECT[band].filter(word=>!recent.slice(-8).includes(modeOf(word)));
-  const families=recent.slice(-3).map(visualFamily),diverse=fresh.filter(word=>!families.includes(visualFamily(modeOf(word))));
-  const subject=old&&!recent.slice(-3).includes(oldMode)&&r()<keep?old:pick(r,diverse.length?diverse:fresh.length?fresh:W_SUBJECT[band]);
-  const mode=modeOf(subject),pool=W_EXTRA[band].filter(x=>!/strong glow|random jumps|strob|fast spin|shockwave|warp|kaleidoscope|melting|masked by text/.test(x)&&
-    !(isImageVisual(mode)&&/masked|revealed|inside a circle|liquid glass|blur|soft focus/.test(x))&&
-    !(visualFamily(mode)==='solid'&&/liquid glass|blur|soft focus|tunnel/.test(x)));
-  const extras=[];while(extras.length<2&&pool.length){const i=Math.floor(r()*pool.length);extras.push(pool.splice(i,1)[0]);if(r()<.6)break;}
-  return `${pick(r,W_MOOD[band])} ${subject}, ${pick(r,W_COLOR)} palette, ${extras.join(', ')}`;
+  const subject=old&&r()<keep?old:pick(r,W_SUBJECT[band]);
+  const extras=[...W_EXTRA[band]].sort(()=>r()-.5).slice(0,1+(r()<.6?1:0));
+  return `${pick(r,W_MOOD[band])} ${pick(r,W_COLOR)} ${subject}, ${extras.join(', ')}`;
 }
 
 // ---------- parse ----------
@@ -214,15 +195,12 @@ export function parse(text){
   const clauses=t.split(/,|;|\band\b|\bwith\b|\bover\b|\bon top of\b|\bplus\b|\bbehind\b|\bunder\b|\binside\b|\baround\b/);
   const found=[];
   for(const c of clauses){
-    if(/\bpalette\b/.test(c))continue;
     const hits=[];for(const [re,mode] of VISUALS){const m=c.match(re);if(m)hits.push([m.index,mode]);}
     hits.sort((a,b)=>a[0]-b[0]);
-    // One visual per clause unless two are clearly named.
-    let modes=[...new Set(hits.map(h=>h[1]))];
-    if(modes.includes('concentric'))modes=modes.filter(m=>m!=='circle');
-    const selected=modes.slice(0,2);
+    // "fluid" vs "sine waves": one visual per clause unless two are clearly named.
+    const modes=[...new Set(hits.map(h=>h[1]))].slice(0,2);
     const cols=colorWords(c);
-    for(const mode of selected)if(!found.some(f=>f.mode===mode))found.push({mode,colors:selected.length===1&&cols.length?cols:null});
+    for(const mode of modes)if(!found.some(f=>f.mode===mode))found.push({mode,colors:modes.length===1&&cols.length?cols:null});
   }
   // A force word ("swirl", "vortex") is not a separate visual when a simulation is already named.
   let vis=found;if(vis.some(v=>SIM_MODES.includes(v.mode)))vis=vis.filter(v=>!(v.mode==='spiral'&&/swirl|vortex|whirl/.test(t)&&!/spiral|galaxy/.test(t)));
@@ -230,7 +208,7 @@ export function parse(text){
   const particles=particleBrief(raw),modern=vis.find(v=>isImageVisual(v.mode));
   if(particles.mesh||particles.flat){
     const emitter=vis.find(v=>v.mode==='simparticles')||{mode:'simparticles',colors:null};
-    vis=[emitter,...vis.filter(v=>!['simparticles',particles.mesh,particles.flat?'linear':null].includes(v.mode))];
+    vis=[emitter,...vis.filter(v=>!['simparticles',particles.mesh,particles.flat?'sine':null].includes(v.mode))];
     add('Emission',particles.mesh?`${particles.mesh} surface`:'flat waveform');
   }else if(modern)vis=[modern,...vis.filter(v=>v!==modern)];
   if(vis.some(v=>v.mode==='simparticles')&&/\bfloor\b/.test(t)&&!/\b(?:terrain|landscape|mountains?|hills|valley|ground)\b/.test(t))
@@ -239,7 +217,7 @@ export function parse(text){
   // Only one of each simulation; at most three visuals.
   // Colours named inside a clause belong to that visual only when there are several visuals.
   if(vis.length<2)vis=vis.map(v=>({...v,colors:null}));
-  it.visuals=vis.slice(0,3).map(v=>({...v,type:typeOf(v.mode)})).filter(v=>v.type||BLOCKED_MODES.includes(v.mode));
+  it.visuals=vis.slice(0,3).map(v=>({...v,type:typeOf(v.mode)})).filter(v=>v.type);
   for(const v of it.visuals)add('Visual',label(v.mode)+(v.colors?` (${v.colors.join(' + ')})`:''));
   const n=t.match(/\b(one|two|three|1|2|3) layers?\b/);if(n)it.layers={one:1,two:2,three:3}[n[1]]||+n[1];
   // Colours: a theme, named colours, hex codes.
@@ -325,8 +303,8 @@ export function parse(text){
   // Other inputs.
   if(has(/\bcpu|computer load|my (computer|machine)|processor/)){it.data.push('computer');add('Input','computer activity');add('Driver','computer activity → deformation');}
   if(has(/mouse|cursor|pointer|follows? me/)){it.data.push('pointer');add('Input','mouse');add('Driver','pointer → rotation / position');}
-  const LIVE=[['iss',/\biss\b|space station|\borbit\b/,'the ISS'],['space',/space weather|solar wind|\baurora\b|geomagnetic|sun ?storm/,'space weather'],['ocean',/\b(?:ocean|sea|swell|tide|surf)\b/,'the ocean'],
-    ['weather',/\b(?:weather|wind|rain|storm|temperature)\b/,'the weather'],['quakes',/earthquake|\bquake\b|seismic|tectonic/,'earthquakes'],['wiki',/wikipedia|wiki edits|\bedits\b/,'Wikipedia edits']];
+  const LIVE=[['iss',/\biss\b|space station|orbit/,'the ISS'],['space',/space weather|solar wind|aurora|geomagnetic|sun ?storm/,'space weather'],['ocean',/ocean|\bsea\b|swell|tide|surf/,'the ocean'],
+    ['weather',/weather|\bwind\b|rain|storm|temperature/,'the weather'],['quakes',/earthquake|quake|seismic|tectonic/,'earthquakes'],['wiki',/wikipedia|wiki edits|edits/,'Wikipedia edits']];
   for(const [src,re,label] of LIVE)if(has(re)&&!it.live){it.live=src;add('Input','live data: '+label);add('Driver',label+' → colour + motion');}
   if(has(/webcam|camera|my face|see me|mirror me/)&&!it.visuals.length){it.visuals.push({mode:'simparticles',type:'gpuParticles',camera:true,colors:null});add('Visual','Camera');}
   if(has(/\bcpu|computer load|processor/)&&has(/\bdata\b/)){/* already handled */}
@@ -369,15 +347,14 @@ export function paletteFor(it,{seed=Date.now(),energy=50,index=0}={}){
 // Default looks per visual so every description starts from something that reads well.
 const LOOK={
   circle:{height:110,thick:2},concentric:{thick:1.6,height:90},spiral:{thick:1.4},phyllotaxis:{thick:2.4,height:120},fractal:{thick:1.2},growth:{thick:1.4},
-  sacred:{thick:1.2},graph:{thick:1},lissajous:{thick:1.6},scatter:{thick:2.5},linear:{thick:2,height:110},
+  sacred:{thick:1.2},graph:{thick:1},lissajous:{thick:1.6},scatter:{thick:2.5},sine:{thick:1.6,height:100},linear:{thick:2,height:110},
   terrain:{tilt:28,thick:1},sphere:{thick:1.2},tetrahedron:{thick:1.4},dna:{thick:1.6},knot:{thick:1.4},cube:{thick:1.4},torus:{thick:1.2}
 };
 export function build(it,{seed=Date.now(),energy:forced=null,match=85}={}){
-  assertGeneratable(it);
   const r=rng(seed),E=forced??it.energy??(40+r()*30),explore=1-match/100;
   let visuals=it.visuals.slice();
   if(!visuals.length&&!it.text){
-    const calm=['phyllotaxis','spiral','sphere','growth','concentric','simfluid','sacred','terrain','attractor','polarPlot'],hot=['simparticles','circle','concentric','simfluid','spiral','dna','tetrahedron','scatter','sacred','oscilloscope','techLines','simcloner'];
+    const calm=['phyllotaxis','spiral','sphere','growth','concentric','simfluid','sacred','terrain','attractor','polarPlot'],hot=['simparticles','circle','concentric','simfluid','spiral','dna','tetrahedron','scatter','sacred','oscilloscope','cellular'];
     const m=pick(r,E>60?hot:calm);visuals=[{mode:m,type:typeOf(m),colors:null}];
     if(explore>.3&&r()<explore*.6){const m2=pick(r,E>60?hot:calm);if(m2!==m&&!(SIM_MODES.includes(m)&&SIM_MODES.includes(m2)))visuals.push({mode:m2,type:typeOf(m2),colors:null});}
   }
@@ -412,7 +389,7 @@ function layerFor(it,v,i,{r,E,base,explore,count}){
     set('height',(props.height??80)*(E>70?1.25:E<35?.85:1));
     set('scale',it.scale??(i?110+r()*40:undefined));
     if(it.symmetry&&!['terrain','linear'].includes(v.mode))mo.symmetry=it.symmetry;
-    else if(!i&&explore>.25&&E>75&&r()<.35&&!['terrain','linear'].includes(v.mode))mo.symmetry=pick(r,['r4','r6','xy']);
+    else if(!i&&explore>.25&&E>75&&r()<.35&&!['terrain','linear','sine'].includes(v.mode))mo.symmetry=pick(r,['r4','r6','xy']);
     if(it.lineShape&&T.lineShape)set('lineShape',it.lineShape);else if(i&&T.lineShape)set('lineShape',pick(r,['straight','rounded']));
     if(it.outline&&T.outline)set('outline',true);
     // 3D forms already have a camera tilt; only flat layouts lean back for a "perspective" look.
@@ -480,19 +457,16 @@ function layerFor(it,v,i,{r,E,base,explore,count}){
 }
 
 // Add the same editable graph vocabulary to a generated look or the live Director's reusable slots.
-export const FX_COST={cutter:2,cornerPin:1,effect:1,bloom:2,trails:2,blur:2,motionBlur:2,kaleido:2,grade:2,lens:2,liquidGlass:3,glitch:1.5,tunnel:2,warpTunnel:2,melt:2,fracture:2,feedback:1,mask:1,plainText:1,shader:1.5,strobe:.5,hue:.5,imageTransform:.5};
+const FX_COST={cutter:2,cornerPin:1,effect:1,bloom:2,trails:2,blur:2,motionBlur:2,kaleido:2,grade:2,lens:2,liquidGlass:3,glitch:1.5,tunnel:2,warpTunnel:2,melt:2,fracture:2,feedback:1,mask:1,plainText:1,shader:1.5,strobe:.5,hue:.5,imageTransform:.5};
 // curate: {section, role} hands the look's treatment to the Curator (the live Autopilot): every node in rotation, within the section's budget.
 export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null,typed=false}={}){
   if(!primary&&!curate)return g;
   const r=rng(seed),E=clamp(energy,0,100),explore=1-clamp(match,0,100)/100,roam=!it.raw.trim(),find=t=>g.nodes.find(n=>n.type===t),vis=g.nodes.find(n=>isEngine(n.type)||isImageVisual(n.type)),sound=find('audioIn'),output=find('output');
   if(!vis||!sound||!output)return g;
-  const vmode=vis.type==='cloner'?'simcloner':isImageVisual(vis.type)?vis.type:vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
-    curate&&['jitter','disorder','strobe','glitch'].includes(type)&&!it.fx[type]&&!it.deformers.some(d=>d.type===type)||
-    curate&&vis.type==='waveform3d'&&['liquidGlass','tunnel','warpTunnel','kaleido','melt','blur','feedback'].includes(type)&&!it.fx[type]||
-    curate&&typed&&it.colors&&type==='hue'&&!it.fx.hue||
+  const vmode=vis.type==='cloner'?'simcloner':vis.props.mode,sim=SIM_MODES.includes(vmode),image=isImageVisual(vis.type),off=type=>
     image&&VOCAB[type]&&!VOCAB[type].img&&type!=='hue'||[...it.no].some(w=>({bloom:/glow|bloom/,hue:/colou?r|hue/,imageTransform:/zoom|mov|motion/,strobe:/strob|flash/,glitch:/glitch/,mask:/mask/}[type]||new RegExp('^'+type+'$','i')).test(w));
   let dy=Math.max(360,...g.nodes.map(n=>n.y+160)),col=0;
-  const wire=(a,out,b,input)=>g.edges.push({from:a.id,out,to:b.id,input}),out=n=>Object.keys(TYPES[n.type].outputs)[0],free=(n,k)=>n&&TYPES[n.type].inputs[k]&&!g.edges.some(e=>e.to===n.id&&e.input===k);
+  const wire=(a,out,b,input)=>g.edges.push({from:a.id,out,to:b.id,input}),out=n=>Object.keys(TYPES[n.type].outputs)[0],free=(n,k)=>n&&!g.edges.some(e=>e.to===n.id&&e.input===k);
   const make=(type,props={},main=false)=>{const n=node(type,main?output.x:40+215*col++,main?output.y:dy,props);g.nodes.push(n);if(main)output.x+=215;return n;};
   const row=()=>{dy+=160;col=0;};
   const insert=(n,target=output,input='image')=>{const edge=g.edges.find(e=>e.to===target.id&&e.input===input);if(!edge)return n;g.edges=g.edges.filter(e=>e!==edge);g.edges.push({...edge,to:n.id,input:Object.keys(TYPES[n.type].inputs)[0]});wire(n,out(n),target,input);return n;};
@@ -539,18 +513,15 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
       for(const d of it.deformers){if(sim&&!['turbulence','jitter','disorder','flowField'].includes(d.type))continue;const v=VOCAB[d.type];if(v)place(d.type,v.props(r,e,c),v.drive?v.drive(r,e,c):[]);else place(d.type,d.props);}
       for(const f of it.forces)if(forceOK(f)){const v=VOCAB[f.type];place(f.type,v?v.props(r,e,c):f.props,v?.drive?v.drive(r,e,c):[]);}
     }
-    const picks=curate.planned||curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off,preview:curate.preview,preferred:curate.preferred});
+    const picks=curatePlan({r,energy:E,section:curate.section,role:primary?0:(curate.role||1),mode:vmode,symmetry:find('symmetry')?.props.mode,postFx:vis.props.look?._postFx,have:g.nodes.map(n=>n.type),no:off});
     curate.picks=[];for(const p of picks)if(place(p.type,p.props,p.drive))curate.picks.push(p.type);
   };
   if(!primary){curated();return g;}
   const explicit=Object.entries(it.fx).filter(([type])=>!['blend','merge'].includes(type));
   // Live, named effects meet the Curator halfway: the words pick the effect and its style, the strength leans toward taste.
   const soften=(type,p)=>{const v=VOCAB[type];if(!curate||!v)return p;const t=v.props(r,E/100,{section:curate.section,mode:vmode}),o={...t};
-    for(const [k,x] of Object.entries(p))o[k]=typeof x==='number'&&typeof t[k]==='number'?+(typed?(x+t[k])/2:t[k]).toFixed(3):x;return o;};
-  for(const [type,p] of explicit){
-    const n=effect(type,soften(type,p)),fx=vis.props.look?._postFx;
-    if(n&&type==='bloom'&&fx){fx.pfxBloom=0;fx.pfxEdgeGlow=0;}
-  }
+    for(const [k,x] of Object.entries(p))o[k]=typeof x==='number'&&typeof t[k]==='number'?+((x+t[k])/2).toFixed(3):x;return o;};
+  for(const [type,p] of explicit)effect(type,soften(type,p));
   const kinds=(it.drivers||[]).map(d=>d.kind);
   if(!curate&&((roam&&r()<.72)||(!roam&&r()<explore*.5))){
     const pool=E<40?['breath','colour','wobble','clock']:E>70?['strobe','glitch','zoom','random','wobble','force']:['breath','colour','zoom','wobble','random','force'];
@@ -563,7 +534,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   spent-=reserve;let mask=it.mask;
   // Letters cut away most of a thin, sparse picture and leave a near-black frame; a soft circle keeps it readable (typed words stay).
   if(curate&&!typed&&mask?.kind==='text'&&/^(fractal|growth|scatter|network|graph|linear|constellation|lissajous)$/.test(vis.props.mode))mask={...mask,kind:'circle'};
-  if(!mask&&roam&&!curate&&r()<.12+explore*.24&&!off('mask'))mask={kind:pick(r,['circle','waveform','text']),text:pick(r,['SOUND','FLOW','NOW'])};
+  if(!mask&&roam&&r()<.12+explore*.24&&!off('mask'))mask={kind:pick(r,['circle','waveform','text']),text:pick(r,['SOUND','FLOW','NOW'])};
   if(mask&&!off('mask')&&!find('mask')&&spent+FX_COST.mask+(mask.kind==='text'?FX_COST.plainText:FX_COST.shader)<=budget){spent+=mask.kind==='text'?FX_COST.plainText:FX_COST.shader;
     // Alpha, not opaque black: Composite Mask uses destination-in, while emitters can also mask by luma.
     let m;if(mask.kind==='text')m=make('plainText',{text:mask.text,color:'#ffffff',bounce:12});
@@ -593,7 +564,7 @@ export function enhance(g,it,{seed=1,energy=50,match=85,primary=true,curate=null
   if(it.react.includes('mids'))bind([sound,'mids'],shape('spin',{spin:.2,speed:1}),'speed',.4,1.3,400);
   if(it.data.includes('computer'))bind('computer',motion(),'amount',5,42,450);
   if(it.data.includes('pointer')){const t=effect('imageTransform');bind('pointer',t,'rotate',-16,16,120);const p=sources.get('pointer');if(p)bind([p[0],'y'],t,'y',-12,12,120);}
-  if(it.live){const [n]=source('live'),p=find('palette');if(!it.colors&&free(p,'colors'))wire(n,'palette',p,'colors');bind('live',motion(),'amount',8,38,800);}
+  if(it.live){const [n]=source('live'),p=find('palette');if(free(p,'colors'))wire(n,'palette',p,'colors');bind('live',motion(),'amount',8,38,800);}
   if(curate)curated();
   return g;
 }
