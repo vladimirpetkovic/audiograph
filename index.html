@@ -376,21 +376,6 @@ body.knob-dragging,body.knob-dragging *{cursor:ns-resize!important}
           <option value="2160">4K (3840 x 2160)</option>
         </select>
       </label>
-      <span id="outputResolutionStatus" style="font-size:.55rem;color:var(--tx3)" role="status" aria-live="polite">Open output to apply</span>
-      <label class="output-resolution">Renderer
-        <select id="rendererBackend" onchange="agGpu.setMode(this.value)" title="Auto accelerates dense dots and glyphs; other geometry keeps the original Canvas path. GPU forces compatible layer geometry onto WebGL2 for comparison.">
-          <option value="auto">Auto (selective GPU)</option>
-          <option value="gpu">GPU (WebGL2)</option>
-          <option value="canvas">Canvas 2D (original)</option>
-        </select>
-      </label>
-      <label class="output-resolution">Particles
-        <select id="particleBackend" onchange="agParticles.setMode(this.value)" title="GPU simulates and draws particles in WebGL2 (state stays on the GPU); unsupported cases fall back to the original CPU path per layer, with the reason in the renderer status.">
-          <option value="gpu">GPU sim+draw</option>
-          <option value="cpu">CPU (original)</option>
-        </select>
-      </label>
-      <span id="rendererStatus" style="font-size:.55rem;color:var(--tx3)" role="status" aria-live="polite">Auto renderer ready</span>
     </div>
     <div class="overview-wrap" id="overviewWrap"><canvas id="overviewCv"></canvas>
       <div class="crop-dim-left" id="cropDimL"></div><div class="crop-dim-right" id="cropDimR"></div>
@@ -475,7 +460,7 @@ body.knob-dragging,body.knob-dragging *{cursor:ns-resize!important}
           <button class="mbtn" onclick="projectionMap.exportProfile()">Export mapping</button>
           <label class="mbtn" style="cursor:pointer">Import mapping<input type="file" accept=".json,application/json" id="mapImport" style="display:none" onchange="projectionMap.importProfile(this)"></label>
         </div>
-        <p class="map-status" id="mapStatus" role="status">Mapping is separate from visual presets. Enable it to mask and warp the projected output.</p>
+        <p class="map-status" id="mapStatus" role="status" hidden></p>
       </div>
     </div>
     <!-- GLOBAL INTENSITY -->
@@ -1100,10 +1085,6 @@ function updateOutputResolutionUI(){
   var select=document.getElementById('outputResolution');
   if(select.value!==outputResolution)select.value=outputResolution;
   if(select.disabled!==!!isRecording)select.disabled=!!isRecording;
-  var label=document.getElementById('outputResolutionStatus');
-  var message=projectionWindow&&!projectionWindow.closed?frameCv.width+' x '+frameCv.height+' px':'Open output to apply';
-  if(isRecording)message+=' (recording locked)';
-  if(label.textContent!==message)label.textContent=message;
 }
 function setOutputResolution(value){
   if(value!=='auto'&&!Object.prototype.hasOwnProperty.call(outputResolutionSizes,value)){
@@ -1130,6 +1111,7 @@ var projectionMap=(function(){
   function status(message,error){
     if(contextLost&&!error)return;
     var el=document.getElementById('mapStatus');
+    el.hidden=!message;
     el.textContent=message;el.classList.toggle('error',!!error);
   }
   function homography(corners){
