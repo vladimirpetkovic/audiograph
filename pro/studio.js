@@ -35,7 +35,7 @@ import {parseCamera} from './camera-import.js';
 import {LANDSCAPES,advanceLandscape,drawLandscape} from './landscapes.js';
 import * as autopilot from './autopilot.js';
 import {WORDS as CURATOR_WORDS,clonerRig} from './curator.js';
-import {SCENES} from './scenes.js';
+import {SCENES,SCENE_FILES} from './scenes.js';
 import {Pilot,Generator,SCENES as AP_SCENES,features,durFor,readVibe,vibeText,nameOf,recolor as recolorLook,ROLE_OP,MIN_GAP,isSim,smoother,richRamp} from './pilot.js';
 import {ORIGINAL_PRESETS} from './templates.js';
 import earcut from './vendor/earcut.js';
@@ -3158,6 +3158,11 @@ const GRAY={_colorMode:'toneramp',_toneStops:['#00000000','#555555','#aaaaaa','#
 const GRAY_MEDIA={...GRAY,_toneStops:['#6a6a6a','#9a9a9a','#cccccc','#ffffff']};
 const TEMPLATES={};
 for(const [name,layers] of SCENES)TEMPLATES[name]=()=>clone(layers);
+for(const name of Object.keys(SCENE_FILES))TEMPLATES[name]=async()=>{
+  const response=await fetch(new URL(SCENE_FILES[name],import.meta.url));
+  if(!response.ok)throw Error(`Cannot load ${name}: HTTP ${response.status}`);
+  return response.json();
+};
 // The original Audiograph's built-in presets: one renderer per original layer (carrying that layer's look),
 // stacked by Merge nodes over the preset background, then the preset's Post FX as a chain of FX nodes.
 const SOLID_MODELS=['knot','cube','torus'];
@@ -3202,11 +3207,21 @@ function presetGraph(P){
 }
 // Saved scenes replace the converted preset of the same name; RETIRED presets stay loadable (old projects) but are not offered.
 for(const P of ORIGINAL_PRESETS)if(!Object.hasOwn(TEMPLATES,P.name))TEMPLATES[P.name]=()=>presetGraph(P);
-const ORIGINAL_NAMES=[...SCENES.map(([name])=>name),...ORIGINAL_PRESETS.map(P=>P.name).filter(n=>!RETIRED.has(n)&&!SCENES.some(([s])=>s===n))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base',numeric:true}));
+const ORIGINAL_NAMES=Object.keys(TEMPLATES).filter(n=>!RETIRED.has(n)).sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base',numeric:true}));
+let templateLoad=0;
 function loadTemplate(name){
   if(!Object.hasOwn(TEMPLATES,name))throw Error('Unknown template '+name);
-  const layers=TEMPLATES[name]();layers.forEach((g,i)=>{if(i===0)g.blend='source-over';});
-  const settings=SCENES.find(([scene])=>scene===name)?.[2];
+  const loadId=++templateLoad;
+  const template=TEMPLATES[name]();
+  const load=project=>{
+    if(loadId!==templateLoad)return;
+    return Array.isArray(project)?applyTemplate(name,project,SCENES.find(([scene])=>scene===name)?.[2]):
+      applyTemplate(name,project.layers,project.settings);
+  };
+  return template instanceof Promise?template.then(load):load(template);
+}
+function applyTemplate(name,layers,settings){
+  layers.forEach((g,i)=>{if(i===0)g.blend='source-over';});
   importProject({format:'audiograph-pro',version:VERSION,layers,...(settings?{settings:clone(settings)}:{}),...(state.mapping?{mapping:state.mapping}:{})},`Template: ${name}`);
   requestAnimationFrame(fit);
 }
@@ -3911,7 +3926,7 @@ function fillTemplates(){
 }
 function pickTemplate(v){
   if(v.startsWith('user:')){const name=v.slice(5),p=userTemplates()[name];attempt(()=>{if(!p)throw Error('Template '+name+' is gone');importProject(clone(p),'Loaded '+name);});}
-  else attempt(()=>loadTemplate(v));
+  else Promise.resolve().then(()=>loadTemplate(v)).catch(error=>message(error.message,true));
 }
 function deleteTemplate(name){
   if(!confirm(`Delete the template “${name}”?`))return;
