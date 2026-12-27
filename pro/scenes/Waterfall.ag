@@ -1,0 +1,400 @@
+{
+  "format": "audiograph-pro",
+  "version": 21,
+  "layers": [
+    {
+      "id": "262b1f3e-c1a1-46c7-8c3a-b47ba0f44646",
+      "name": "Scene",
+      "visible": true,
+      "opacity": 1,
+      "blend": "source-over",
+      "nodes": [
+        {
+          "id": "c7d326d5-bddc-42ff-b2b9-c1bbc3003440",
+          "type": "audioIn",
+          "x": 40,
+          "y": 75,
+          "props": {
+            "gain": 1,
+            "decay": 350
+          }
+        },
+        {
+          "id": "84488b60-e2d1-4968-b71b-fc448da74816",
+          "type": "palette",
+          "x": 480,
+          "y": 105,
+          "props": {
+            "mode": "toneramp",
+            "stops": [
+              {
+                "c": "#14000f",
+                "auto": false,
+                "a": 0
+              },
+              {
+                "c": "#a61e4d",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#f06595",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#ffa94d",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#69db7c",
+                "auto": false,
+                "a": 1
+              }
+            ],
+            "fade": 0,
+            "solid": "#dddde0",
+            "blend": "normal",
+            "mix": 1,
+            "opacity": 1
+          }
+        },
+        {
+          "id": "321ff0e3-f1ca-4bca-bc8b-047f2ee4cb6e",
+          "type": "output",
+          "x": 700,
+          "y": 80,
+          "props": {}
+        },
+        {
+          "id": "d323aa98-a6bb-4722-8e2c-b59419807425",
+          "type": "gpuParticles",
+          "x": 260,
+          "y": 40,
+          "props": {
+            "mode": "simparticles",
+            "space": "auto",
+            "moveX": 0,
+            "moveY": 0,
+            "moveZ": 0,
+            "uniformScale": 100,
+            "scaleX": 100,
+            "rotX": 0,
+            "scaleY": 100,
+            "rotY": 0,
+            "scaleZ": 100,
+            "rotZ": 0,
+            "particleDepth": 8,
+            "particleSpread": 90,
+            "particleResponse": "sound",
+            "particleSurfaceFlow": true,
+            "particleFloor": true,
+            "particleFloorSize": 100,
+            "fluidResolution": 128,
+            "fluidDomain": 110,
+            "fluidRate": 500,
+            "fluidSpeed": 40,
+            "fluidSwirl": 260,
+            "fluidFade": 400,
+            "fluidPressure": 10,
+            "fluidBand": "bass",
+            "fluidAttack": 0,
+            "fluidRelease": 0,
+            "fluidSoundSwirl": 0,
+            "fluidSoundSpeed": 0,
+            "fluidOpacity": 100,
+            "fluidColor": "#6bd2ff",
+            "fluidFloor": false,
+            "fluidFloorSize": 100,
+            "emitColors": "palette",
+            "density": 350,
+            "height": 80,
+            "thick": 1,
+            "contrast": 75,
+            "sensitivity": 100,
+            "fade": 0,
+            "varyHeight": true,
+            "varyThick": false,
+            "scale": 110,
+            "rotation": 0,
+            "x": 0,
+            "y": 0,
+            "tilt": 0,
+            "turn": 0,
+            "pulse": false,
+            "drive": 0.7,
+            "intensity": 100,
+            "punch": 60,
+            "release": 220,
+            "dynamics": 50,
+            "opts": {
+              "pSpTrail": 50,
+              "pSimSens": 125,
+              "pSimBloom": 0,
+              "pSpLife": 80,
+              "pSimRelease": 1430,
+              "pSimAttack": 260,
+              "pSimSwirlSnd": 160,
+              "pSimEnergy": 0,
+              "pSimBurst": 150,
+              "pSimBass": 290,
+              "pSpAmount": 200,
+              "pSpSpeed": 0,
+              "pSimExpo": -100,
+              "pEmitScale": 150,
+              "pSpSize": 1,
+              "pSpGravity": 100
+            },
+            "chips": {
+              "1": "Orbit",
+              "2": "Source colors",
+              "3": "Open",
+              "4": "Age",
+              "5": "High"
+            },
+            "look": {},
+            "maskBy": "luma",
+            "maskInvert": false,
+            "maskFeather": 0,
+            "compOpacity": 100,
+            "compBlend": "source-over"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "c7d326d5-bddc-42ff-b2b9-c1bbc3003440",
+          "to": "d323aa98-a6bb-4722-8e2c-b59419807425",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "d323aa98-a6bb-4722-8e2c-b59419807425",
+          "to": "84488b60-e2d1-4968-b71b-fc448da74816",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "84488b60-e2d1-4968-b71b-fc448da74816",
+          "to": "321ff0e3-f1ca-4bca-bc8b-047f2ee4cb6e",
+          "out": "shape",
+          "input": "image"
+        }
+      ],
+      "view": {
+        "yaw": 120.26718749999998,
+        "pit": -14.140624999999886,
+        "px": 0,
+        "py": 0,
+        "zm": 0.9153031107360022
+      }
+    },
+    {
+      "id": "cbdaef4a-6f5d-40da-b77f-369a23c68377",
+      "name": "Layer 2",
+      "visible": false,
+      "opacity": 1,
+      "blend": "screen",
+      "nodes": [
+        {
+          "id": "8a5236d4-ff0a-44b0-abde-cfad3d0dbd79",
+          "type": "audioIn",
+          "x": 40,
+          "y": 70,
+          "props": {
+            "gain": 1,
+            "decay": 350
+          }
+        },
+        {
+          "id": "49918e19-0a0e-420f-ad0a-9b60caeefa55",
+          "type": "palette",
+          "x": 460,
+          "y": 70,
+          "props": {
+            "mode": "toneramp",
+            "stops": [
+              {
+                "c": "#001020",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#1c7ed6",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#38d9a9",
+                "auto": false,
+                "a": 1
+              },
+              {
+                "c": "#fab005",
+                "auto": false,
+                "a": 1
+              }
+            ],
+            "fade": 0,
+            "solid": "#dddde0",
+            "blend": "normal",
+            "mix": 1,
+            "opacity": 1
+          }
+        },
+        {
+          "id": "7646e4dc-b440-4834-a98b-6c278a8ca903",
+          "type": "bloom",
+          "x": 670,
+          "y": 70,
+          "props": {
+            "bloom": 20,
+            "edge": 0
+          }
+        },
+        {
+          "id": "2f9c43a3-981b-44b3-b526-61c996b221eb",
+          "type": "output",
+          "x": 1147,
+          "y": 55,
+          "props": {}
+        },
+        {
+          "id": "316d0e2b-980b-4d5d-bfc1-0c82a2780440",
+          "type": "gpuParticles",
+          "x": 250,
+          "y": 70,
+          "props": {
+            "mode": "simfluid",
+            "space": "auto",
+            "moveX": 0,
+            "moveY": 0,
+            "moveZ": 0,
+            "uniformScale": 100,
+            "scaleX": 100,
+            "rotX": 0,
+            "scaleY": 100,
+            "rotY": 0,
+            "scaleZ": 100,
+            "rotZ": 0,
+            "particleDepth": 2,
+            "particleSpread": 15,
+            "particleResponse": "sound",
+            "particleSurfaceFlow": false,
+            "particleFloor": true,
+            "particleFloorSize": 100,
+            "fluidResolution": 128,
+            "fluidDomain": 110,
+            "fluidRate": 500,
+            "fluidSpeed": 40,
+            "fluidSwirl": 260,
+            "fluidFade": 400,
+            "fluidPressure": 10,
+            "fluidBand": "bass",
+            "fluidAttack": 0,
+            "fluidRelease": 0,
+            "fluidSoundSwirl": 0,
+            "fluidSoundSpeed": 0,
+            "fluidOpacity": 100,
+            "fluidColor": "#6bd2ff",
+            "fluidFloor": false,
+            "fluidFloorSize": 100,
+            "emitColors": "source",
+            "density": 350,
+            "height": 80,
+            "thick": 1,
+            "contrast": 75,
+            "sensitivity": 100,
+            "fade": 0,
+            "varyHeight": true,
+            "varyThick": false,
+            "scale": 100,
+            "rotation": 0,
+            "x": 0,
+            "y": 0,
+            "tilt": 0,
+            "turn": 0,
+            "pulse": false,
+            "drive": 0.7,
+            "intensity": 100,
+            "punch": 60,
+            "release": 220,
+            "dynamics": 50,
+            "opts": {
+              "pSimSens": 20,
+              "pSimSwirlSnd": 175,
+              "pSimEnergy": 0,
+              "pSimRelease": 1390,
+              "pSimAttack": 10
+            },
+            "chips": {
+              "3": "Wrap"
+            },
+            "look": {},
+            "maskBy": "luma",
+            "maskInvert": false,
+            "maskFeather": 0,
+            "compOpacity": 100,
+            "compBlend": "overlay"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "8a5236d4-ff0a-44b0-abde-cfad3d0dbd79",
+          "to": "316d0e2b-980b-4d5d-bfc1-0c82a2780440",
+          "out": "audio",
+          "input": "audio"
+        },
+        {
+          "from": "316d0e2b-980b-4d5d-bfc1-0c82a2780440",
+          "to": "49918e19-0a0e-420f-ad0a-9b60caeefa55",
+          "out": "shape",
+          "input": "shape"
+        },
+        {
+          "from": "49918e19-0a0e-420f-ad0a-9b60caeefa55",
+          "to": "7646e4dc-b440-4834-a98b-6c278a8ca903",
+          "out": "shape",
+          "input": "image"
+        },
+        {
+          "from": "7646e4dc-b440-4834-a98b-6c278a8ca903",
+          "to": "2f9c43a3-981b-44b3-b526-61c996b221eb",
+          "out": "image",
+          "input": "image"
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "camera": {
+      "turn": -166,
+      "tilt": 6,
+      "zoom": 34.836515025695384,
+      "focal": "28",
+      "dof": 30,
+      "focus": 50,
+      "blur": 0,
+      "motion": "orbit",
+      "speed": -5,
+      "range": 35,
+      "height": 25,
+      "audio": 0,
+      "px": 0,
+      "py": 0
+    },
+    "lighting": {
+      "shadows": true,
+      "ambientOcclusion": false,
+      "depthHaze": false,
+      "aoStrength": 60,
+      "aoRadius": 1,
+      "hazeStrength": 60,
+      "hazeStart": 3,
+      "hazeEnd": 20,
+      "hazeColor": "#aeb0b3"
+    }
+  }
+}
