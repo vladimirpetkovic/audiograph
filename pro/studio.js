@@ -3206,7 +3206,8 @@ const ORIGINAL_NAMES=[...SCENES.map(([name])=>name),...ORIGINAL_PRESETS.map(P=>P
 function loadTemplate(name){
   if(!Object.hasOwn(TEMPLATES,name))throw Error('Unknown template '+name);
   const layers=TEMPLATES[name]();layers.forEach((g,i)=>{if(i===0)g.blend='source-over';});
-  importProject({format:'audiograph-pro',version:VERSION,layers,...(state.mapping?{mapping:state.mapping}:{})},`Template: ${name}`);
+  const settings=SCENES.find(([scene])=>scene===name)?.[2];
+  importProject({format:'audiograph-pro',version:VERSION,layers,...(settings?{settings:clone(settings)}:{}),...(state.mapping?{mapping:state.mapping}:{})},`Template: ${name}`);
   requestAnimationFrame(fit);
 }
 
