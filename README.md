@@ -6,9 +6,11 @@ Single HTML file. No dependencies. No build step. Open it in a browser and go.
 
 ![version](https://img.shields.io/badge/version-122-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
-**▶ Live: [vladimirpetkovic.github.io/audiograph](https://vladimirpetkovic.github.io/audiograph/)**
+**▶ Live: [vladimirpetkovic.com/audiograph](https://vladimirpetkovic.com/audiograph/)**
 
-**Audiograph Pro: [Open the node-based studio](https://vladimirpetkovic.github.io/audiograph/pro/).**
+**Audiograph Pro: [Open the node-based studio](https://vladimirpetkovic.com/audiograph/pro/).**
+
+Publish updates to GitHub Pages and verify them at the custom-domain URL above. The Cloudflare Worker in `tools/custom-domain/` serves the latest Pages deployment for `/audiograph/*` without replacing the rest of the website. To update that route, run `npx wrangler deploy --config tools/custom-domain/wrangler.toml` from this directory.
 Build visuals by chaining nodes: all 32 Emitters, Geometry, Deformers, Color, Style,
 Particles and the original GPU Post FX. LFOs, audio bands and beats can drive any
 knob. It has up to four layers, templates, recording and JSON projects. See

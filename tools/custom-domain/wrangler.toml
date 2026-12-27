@@ -1,0 +1,10 @@
+name = "audiograph-site"
+main = "worker.js"
+compatibility_date = "2026-12-27"
+account_id = "4bd51355a4cd50531d9b415ef9d47814"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "vladimirpetkovic.com/audiograph/*"
+zone_id = "874dd9ac86ec8b163edabac36a84b68b"
