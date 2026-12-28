@@ -334,7 +334,7 @@ export class Generator{
       p._speed=Math.min(p._speed,hot?1.8:1.3);p._zoomLoud=false;p._particlesOn=false;
       // A floor on weight and count: hairlines scattered over black read as an empty frame.
       p._thick=Math.max(+p._thick||1,i?1.8:2.5+Math.random()*3);p._lines=Math.max(+p._lines||350,i?260:340);if(!i)p._height=Math.max(+p._height||80,hot?150:130);
-      // The hand-made presets bind their strokes with an outline and draw them heavy (Doppler, Cell, Eternity, Globe):
+      // The hand-made presets bind their strokes with an outline and draw them heavy (Doppler, Cell, Eternity):
       // the bars become one drawn shape instead of loose dashes.
       if(LINEAR.test(l.layout)){const r=Math.random();
         if(!i){const T=r<.35?['pins','solid',2,5+Math.random()*3]:r<.6?['pins','dashed',1.5,2.5+Math.random()*1.5]:r<.85?['rounded','connected',2.5,3+Math.random()*2]:['circles','solid',2,4+Math.random()*3];

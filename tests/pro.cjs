@@ -54,9 +54,17 @@ const difference=(a,b)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
     await page.evaluate(()=>pro.dissolve(false));
     await page.locator('#templates').click();
     assert.equal(await page.locator('#templateMenu .tpl-row[data-value="Zodiac"]').count(),0,'Zodiac is retired from templates');
-    assert.equal(await page.locator('#templateMenu .tpl-row[data-value="Globe"]').count(),1,'Globe remains available in the app');
+    assert.equal(await page.locator('#templateMenu .tpl-row[data-value="Globe"]').count(),0,'Globe is removed from the app');
+    assert.ok(await page.evaluate(()=>{try{pro.loadTemplate('Globe');return false;}catch(e){return e.message==='Unknown template Globe';}}),'Removed Globe cannot be loaded through the API');
+    assert.ok(await page.evaluate(()=>['Glass','Flower'].every(n=>pro.templates.includes(n))),'Glass and Flower remain available in the app');
     await page.keyboard.press('Escape');
-    if(process.env.AUDIOGRAPH_TEMPLATES_ONLY){console.log('Template availability tests passed');return;}
+    if(process.env.AUDIOGRAPH_TEMPLATES_ONLY){
+      const regular=await browser.newPage();await regular.goto(new URL('../',proUrl).href);
+      await regular.waitForFunction(()=>typeof builtinPresets==='object');
+      assert.equal(await regular.evaluate(()=>Object.hasOwn(getAllPresets(),'globe')),false,'Globe is removed from regular Audiograph');
+      assert.equal(await regular.locator('#presetList button').filter({hasText:/globe/i}).count(),0,'Regular Audiograph has no Globe button');
+      console.log('Template availability tests passed');return;
+    }
     const project=()=>page.evaluate(()=>pro.getProject());
     const lit=(min=.5,timeout=20000)=>page.waitForFunction(min=>pro.pixels()>min&&!pro.stats().errors.length,min,{timeout});
     const L=(nodes,edges)=>({format:'audiograph-pro',version:10,layers:[{id:'L',name:'L',visible:true,opacity:1,blend:'source-over',nodes:[{id:'a',type:'audioIn',x:0,y:0,props:{}},...nodes,{id:'out',type:'output',x:900,y:0,props:{}}],edges}]});
